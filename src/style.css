@@ -403,16 +403,21 @@ canvas {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  transition: transform 0.1s ease, box-shadow 0.15s ease;
 }
 
 .hud-icon-btn.active {
-  background: linear-gradient(180deg, #70e000 0%, #38b000 100%);
+  background: linear-gradient(180deg, #48cae4 0%, #0096c7 100%);
   color: #ffffff;
   border-color: #ffffff;
 }
 
 .hud-icon-btn.speaking {
-  box-shadow: 0 0 12px #70e000;
+  background: linear-gradient(180deg, #70e000 0%, #38b000 100%);
+  color: #ffffff;
+  border-color: #ffffff;
+  box-shadow: 0 0 14px rgba(112, 224, 0, 0.85);
+  transform: scale(1.04);
 }
 
 #emote-bar {
@@ -439,44 +444,120 @@ canvas {
 }
 
 /* ==========================================
-   CHAT AERO FLOTANTE
+   CHAT AERO FLOTANTE (BURBUJA ARRIBA DEL JOYSTICK + CONTADOR)
    ========================================== */
+#chat-box,
 #aero-chat-box {
   position: fixed;
-  left: max(14px, env(safe-area-inset-left));
-  bottom: max(76px, calc(env(safe-area-inset-bottom) + 68px));
-  width: 295px;
-  max-width: calc(100vw - 28px);
-  z-index: 11;
+  top: auto;
+  bottom: calc(max(20px, calc(env(safe-area-inset-bottom) + 14px)) + 136px);
+  left: max(18px, calc(env(safe-area-inset-left) + 12px));
+  transform: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  z-index: 22;
   display: none;
   flex-direction: column;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.72);
-  border: 1.5px solid rgba(255, 255, 255, 0.92);
+  background: radial-gradient(
+    circle at 30% 25%,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(144, 224, 239, 0.85) 55%,
+    rgba(0, 150, 199, 0.9) 100%
+  );
+  border: 2px solid rgba(255, 255, 255, 0.95);
   backdrop-filter: blur(14px);
-  box-shadow: 0 8px 24px rgba(0, 30, 60, 0.25);
+  box-shadow:
+    0 8px 24px rgba(0, 30, 60, 0.38),
+    inset 0 2px 4px rgba(255, 255, 255, 0.9);
+  overflow: visible;
+  transition: width 0.2s ease, height 0.2s ease, border-radius 0.2s ease;
+}
+
+#chat-box:not(.expanded),
+#aero-chat-box:not(.expanded) {
+  overflow: visible;
+}
+
+#chat-box:not(.expanded) #chat-messages,
+#chat-box:not(.expanded) #chat-form,
+#chat-box:not(.expanded) #chat-toggle-label,
+#chat-box:not(.expanded) #chat-toggle-arrow,
+#aero-chat-box:not(.expanded) #chat-messages,
+#aero-chat-box:not(.expanded) #chat-form,
+#aero-chat-box:not(.expanded) .chat-header span:first-child {
+  display: none;
+}
+
+#chat-box:not(.expanded) #chat-toggle-header,
+#aero-chat-box:not(.expanded) .chat-header {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+}
+
+#chat-box.expanded,
+#aero-chat-box.expanded {
+  width: 280px;
+  max-width: calc(100vw - 32px);
+  height: auto;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.86);
   overflow: hidden;
 }
 
-#aero-chat-box.minimized #chat-messages,
-#aero-chat-box.minimized #chat-form {
+.chat-unread-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ff5d8f 0%, #d90429 100%);
+  color: #ffffff;
+  border: 1.5px solid #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 17px;
+  text-align: center;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35);
   display: none;
+  pointer-events: none;
+  z-index: 25;
 }
 
+.chat-unread-badge.has-count {
+  display: inline-block;
+}
+
+#chat-box.expanded .chat-unread-badge,
+#aero-chat-box.expanded .chat-unread-badge {
+  display: none !important;
+}
+
+#chat-toggle-header,
 .chat-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 6px 10px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.85) 0%, rgba(144, 224, 239, 0.75) 100%);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(144, 224, 239, 0.78) 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.8);
   font-size: 12px;
   font-weight: 700;
   color: #023e8a;
   cursor: pointer;
+  flex-shrink: 0;
 }
 
 #chat-messages {
-  height: 135px;
+  height: 125px;
   overflow-y: auto;
   padding: 8px 10px;
   font-size: 12px;
@@ -489,7 +570,7 @@ canvas {
 }
 
 .chat-msg {
-  background: rgba(255, 255, 255, 0.68);
+  background: rgba(255, 255, 255, 0.82);
   padding: 4px 8px;
   border-radius: 8px;
   color: #023e8a;
@@ -497,7 +578,7 @@ canvas {
 }
 
 .chat-msg.system {
-  background: rgba(144, 224, 239, 0.45);
+  background: rgba(144, 224, 239, 0.52);
   font-style: italic;
   color: #00509d;
 }
@@ -509,8 +590,9 @@ canvas {
 
 #chat-input {
   flex: 1;
+  min-width: 0;
   border: none;
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.92);
   padding: 8px 10px;
   font-family: inherit;
   font-size: 14px;
@@ -520,6 +602,7 @@ canvas {
   -webkit-user-select: text;
 }
 
+#chat-form button[type='submit'],
 #chat-send-btn {
   border: none;
   background: linear-gradient(180deg, #48cae4 0%, #0096c7 100%);
@@ -541,19 +624,20 @@ canvas {
 }
 
 #joystick-zone {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  width: 48%;
-  height: 55%;
+  position: fixed;
+  left: max(18px, calc(env(safe-area-inset-left) + 12px));
+  bottom: max(20px, calc(env(safe-area-inset-bottom) + 14px));
+  width: 124px;
+  height: 124px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   pointer-events: auto;
   touch-action: none;
 }
 
 #joystick-base {
-  position: fixed;
-  left: max(22px, calc(env(safe-area-inset-left) + 16px));
-  bottom: max(24px, calc(env(safe-area-inset-bottom) + 18px));
+  position: relative;
   width: 114px;
   height: 114px;
   border-radius: 50%;
@@ -578,16 +662,7 @@ canvas {
   transition: transform 0.04s linear;
 }
 
-#camera-touch-zone {
-  position: absolute;
-  right: 0;
-  top: 64px;
-  bottom: 0;
-  width: 52%;
-  pointer-events: auto;
-  touch-action: none;
-}
-
+.mobile-action-buttons,
 .mobile-action-cluster {
   position: fixed;
   right: max(18px, calc(env(safe-area-inset-right) + 14px));
@@ -597,31 +672,43 @@ canvas {
   gap: 10px;
   align-items: flex-end;
   pointer-events: none;
-  z-index: 9;
+  z-index: 15;
 }
 
 .action-circle-btn {
-  width: 62px;
-  height: 62px;
+  width: 64px;
+  height: 64px;
   border-radius: 50%;
   border: 2px solid #ffffff;
   color: #ffffff;
+  font-family: inherit;
   font-weight: 800;
   font-size: 11.5px;
+  text-shadow: 0 1px 2px rgba(0, 30, 60, 0.55);
   pointer-events: auto;
+  touch-action: manipulation;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 6px 18px rgba(0, 30, 60, 0.35);
+  cursor: pointer;
+  box-shadow:
+    0 6px 18px rgba(0, 30, 60, 0.38),
+    inset 0 2px 4px rgba(255, 255, 255, 0.75);
+  transition: transform 0.1s ease, filter 0.15s ease;
+}
+
+.action-circle-btn:active {
+  transform: scale(0.95);
+  filter: brightness(1.08);
 }
 
 #mobile-dash-btn {
-  background: linear-gradient(180deg, #72efdd 0%, #00b4d8 55%, #0077b6 100%);
+  background: radial-gradient(circle at 35% 25%, #90e0ef 0%, #00b4d8 52%, #0077b6 100%);
 }
 
 #mobile-fire-btn {
   display: none;
-  background: linear-gradient(180deg, #ffbe0b 0%, #fb5607 100%);
+  background: radial-gradient(circle at 35% 25%, #ffd166 0%, #fb5607 100%);
 }
 
 #mobile-shatter-btn {
@@ -629,7 +716,7 @@ canvas {
   width: 52px;
   height: 52px;
   font-size: 10px;
-  background: linear-gradient(180deg, #ff758f 0%, #ff006e 100%);
+  background: radial-gradient(circle at 35% 25%, #ff8fa3 0%, #ff006e 100%);
 }
 
 /* ==========================================
@@ -698,14 +785,25 @@ canvas {
     flex-shrink: 0;
   }
 
+  #chat-box,
   #aero-chat-box {
-    top: calc(max(12px, env(safe-area-inset-top)) + 88px);
-    bottom: auto;
-    width: 245px;
+    top: auto;
+    bottom: calc(max(20px, calc(env(safe-area-inset-bottom) + 14px)) + 134px);
+    left: max(18px, calc(env(safe-area-inset-left) + 12px));
+    transform: none;
+    width: 46px;
+    height: 46px;
   }
 
-  #chat-messages {
-    height: 95px;
+  #chat-box.expanded,
+  #aero-chat-box.expanded {
+    width: 245px;
+    height: auto;
+  }
+
+  #chat-box.expanded #chat-messages,
+  #aero-chat-box.expanded #chat-messages {
+    height: 90px;
   }
 }
 
@@ -723,15 +821,40 @@ canvas {
     padding: 10px 14px;
   }
 
+  #joystick-zone {
+    width: 106px;
+    height: 106px;
+    bottom: 12px;
+    left: 14px;
+  }
+
   #joystick-base {
     width: 96px;
     height: 96px;
-    bottom: 14px;
-    left: 16px;
   }
 
   #joystick-knob {
     width: 38px;
     height: 38px;
+  }
+
+  #chat-box,
+  #aero-chat-box {
+    top: auto;
+    bottom: 126px;
+    left: 14px;
+    transform: none;
+    width: 44px;
+    height: 44px;
+  }
+
+  #chat-box.expanded,
+  #aero-chat-box.expanded {
+    width: 230px;
+  }
+
+  #chat-box.expanded #chat-messages,
+  #aero-chat-box.expanded #chat-messages {
+    height: 70px;
   }
 }
