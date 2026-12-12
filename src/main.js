@@ -4,10 +4,153 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { AeroMultiplayerManager } from './multiplayer.js';
+import startBgImage from './IMGINCIO.png';
 
-// ==========================================
-// MOTOR DE AUDIO PROCEDURAL FRUTIGER AERO (WEB AUDIO API)
-// ==========================================
+export const AERO_SERVERS = [
+  {
+    id: 'srv-acuario-1',
+    name: 'Aero Acuario #1',
+    roomCode: 'AERO1',
+    biome: 'acuario',
+    mode: 'relax',
+    maxPlayers: 16,
+    tag: 'Relax · Acuario'
+  },
+  {
+    id: 'srv-cielo-2',
+    name: 'Cielo & Colinas #2',
+    roomCode: 'CIEL2',
+    biome: 'cielo',
+    mode: 'relax',
+    maxPlayers: 16,
+    tag: 'Relax · Cielo'
+  },
+  {
+    id: 'srv-chrome-3',
+    name: 'Chrome & Orbes #3',
+    roomCode: 'CHRM3',
+    biome: 'ciudad',
+    mode: 'coleccion',
+    maxPlayers: 12,
+    tag: 'Orbes · Chrome'
+  },
+  {
+    id: 'srv-metro-4',
+    name: 'Metro Supervivencia #4',
+    roomCode: 'METR4',
+    biome: 'ciudad',
+    mode: 'metro',
+    maxPlayers: 8,
+    tag: 'Terror · Metro'
+  }
+];
+
+export class SqueakyEchoVoiceController {
+  constructor(audioCtx) {
+    this.ctx = audioCtx;
+    this.rawStream = null;
+    this.sourceNode = null;
+    this.highpass = null;
+    this.squeakFilter = null;
+    this.delayNode = null;
+    this.feedbackGain = null;
+    this.wetGain = null;
+    this.dryGain = null;
+    this.monitorGain = null;
+    this.streamDest = null;
+    this.analyser = null;
+    this.selfMonitor = false;
+  }
+
+  async start(selfMonitor = false) {
+    this.stop();
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error('getUserMedia no disponible');
+    }
+
+    this.selfMonitor = Boolean(selfMonitor);
+    this.rawStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: !this.selfMonitor,
+        noiseSuppression: true,
+        autoGainControl: true
+      },
+      video: false
+    });
+
+    this.sourceNode = this.ctx.createMediaStreamSource(this.rawStream);
+
+    this.highpass = this.ctx.createBiquadFilter();
+    this.highpass.type = 'highpass';
+    this.highpass.frequency.value = 680;
+
+    this.squeakFilter = this.ctx.createBiquadFilter();
+    this.squeakFilter.type = 'peaking';
+    this.squeakFilter.frequency.value = 2650;
+    this.squeakFilter.Q.value = 2.6;
+    this.squeakFilter.gain.value = 12;
+
+    this.delayNode = this.ctx.createDelay(1.0);
+    this.delayNode.delayTime.value = 0.23;
+
+    this.feedbackGain = this.ctx.createGain();
+    this.feedbackGain.gain.value = 0.36;
+
+    this.wetGain = this.ctx.createGain();
+    this.wetGain.gain.value = 0.58;
+
+    this.dryGain = this.ctx.createGain();
+    this.dryGain.gain.value = 0.85;
+
+    this.streamDest = this.ctx.createMediaStreamDestination();
+    this.analyser = this.ctx.createAnalyser();
+    this.analyser.fftSize = 256;
+
+    this.monitorGain = this.ctx.createGain();
+    this.monitorGain.gain.value = this.selfMonitor ? 0.55 : 0.0;
+
+    this.sourceNode.connect(this.highpass);
+    this.highpass.connect(this.squeakFilter);
+    this.squeakFilter.connect(this.analyser);
+
+    this.squeakFilter.connect(this.dryGain);
+    this.dryGain.connect(this.streamDest);
+    this.dryGain.connect(this.monitorGain);
+
+    this.squeakFilter.connect(this.delayNode);
+    this.delayNode.connect(this.feedbackGain);
+    this.feedbackGain.connect(this.delayNode);
+    this.delayNode.connect(this.wetGain);
+    this.wetGain.connect(this.streamDest);
+    this.wetGain.connect(this.monitorGain);
+
+    this.monitorGain.connect(this.ctx.destination);
+
+    return {
+      processedStream: this.streamDest.stream,
+      analyser: this.analyser
+    };
+  }
+
+  setSelfMonitor(enabled) {
+    this.selfMonitor = Boolean(enabled);
+    if (this.monitorGain && this.ctx) {
+      this.monitorGain.gain.setTargetAtTime(this.selfMonitor ? 0.55 : 0.0, this.ctx.currentTime, 0.04);
+    }
+  }
+
+  stop() {
+    try { this.sourceNode?.disconnect(); } catch {}
+    try { this.monitorGain?.disconnect(); } catch {}
+    if (this.rawStream) {
+      this.rawStream.getTracks().forEach((t) => t.stop());
+      this.rawStream = null;
+    }
+    this.analyser = null;
+    this.streamDest = null;
+  }
+}
+
 class AeroAudioEngine {
   constructor() {
     this.ctx = null;
@@ -29,6 +172,7 @@ class AeroAudioEngine {
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
+    return this.ctx;
   }
 
   toggleMute() {
@@ -90,11 +234,6 @@ class AeroAudioEngine {
     noise.start(now);
   }
 
-  playBubbleDrop() {
-    const base = 520 + Math.random() * 280;
-    this.playTone(base, 'sine', 0.14, 0.18, 0, base * 1.65);
-  }
-
   playDash() {
     this.playTone(320, 'sine', 0.24, 0.28, 0, 960);
     this.playTone(640, 'triangle', 0.2, 0.16, 0.03, 1280);
@@ -121,9 +260,6 @@ class AeroAudioEngine {
       this.playTone(230, 'sawtooth', 0.35, 0.16, 0, 125);
       this.playNoise(0.55, 0.26, 950, 'bandpass');
       this.playTone(145, 'sawtooth', 0.45, 0.18, 0.55, 72);
-    } else if (type === 'disgust') {
-      this.playTone(260, 'sawtooth', 0.22, 0.14, 0, 140);
-      this.playTone(190, 'triangle', 0.35, 0.18, 0.16, 110);
     } else if (type === 'dizzy') {
       [0, 0.14, 0.28, 0.42, 0.56].forEach((d, idx) => {
         const notes = [784, 659, 698, 587, 523];
@@ -210,9 +346,6 @@ class AeroAudioEngine {
 
 const audioEngine = new AeroAudioEngine();
 
-// ==========================================
-// ESTILOS DE OJOS NEGROS PARPADEANDO
-// ==========================================
 const customEyeStyle = document.createElement('style');
 customEyeStyle.textContent = `
   .aero-eyes-badge {
@@ -270,6 +403,172 @@ customEyeStyle.textContent = `
     0%, 90%, 100% { transform: scaleY(1); }
     95% { transform: scaleY(0.1); }
   }
+
+  .aero-boot-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: center;
+    padding: 36px 24px 44px 24px;
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    overflow: hidden;
+    transition: opacity 0.55s ease, transform 0.55s ease;
+  }
+  .aero-boot-screen::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(circle at 50% 18%, rgba(255, 255, 255, 0.22), rgba(0, 45, 85, 0.32));
+    pointer-events: none;
+  }
+  .aero-boot-screen.fade-out {
+    opacity: 0;
+    transform: scale(1.03);
+    pointer-events: none;
+  }
+  .balloon-title-wrap {
+    position: relative;
+    z-index: 2;
+    text-align: center;
+    margin-top: 6px;
+    animation: balloonFloat 3.2s ease-in-out infinite;
+  }
+  .balloon-title-text {
+    margin: 0;
+    font-family: "Trebuchet MS", "Segoe UI", Arial Black, sans-serif;
+    font-weight: 900;
+    font-size: clamp(2.1rem, 6.2vw, 4.4rem);
+    letter-spacing: 0.06em;
+    line-height: 1.05;
+    text-transform: uppercase;
+    background: linear-gradient(180deg, #ffffff 0%, #caf0f8 26%, #48cae4 52%, #0096c7 78%, #70e000 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    filter: drop-shadow(0 6px 0 rgba(2, 62, 138, 0.78)) drop-shadow(0 12px 22px rgba(0, 180, 216, 0.65));
+  }
+  @keyframes balloonFloat {
+    0%, 100% { transform: translateY(0px) scale(1); }
+    50% { transform: translateY(-8px) scale(1.015); }
+  }
+  .boot-loader-bottom {
+    position: relative;
+    z-index: 2;
+    width: min(540px, 90vw);
+    padding: 14px 18px 16px 18px;
+    border-radius: 22px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0%, rgba(202, 240, 248, 0.62) 100%);
+    backdrop-filter: blur(12px);
+    border: 2px solid rgba(255, 255, 255, 0.92);
+    box-shadow: 0 12px 28px rgba(0, 48, 92, 0.35), inset 0 2px 6px rgba(255, 255, 255, 0.85);
+  }
+  .boot-loader-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 13px;
+    font-weight: 800;
+    color: #023e8a;
+    margin-bottom: 8px;
+  }
+  .boot-progress-track {
+    width: 100%;
+    height: 20px;
+    border-radius: 999px;
+    background: rgba(2, 62, 138, 0.16);
+    border: 1.5px solid rgba(255, 255, 255, 0.9);
+    overflow: hidden;
+  }
+  .boot-progress-fill {
+    width: 0%;
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #00b4d8 0%, #00f5d4 55%, #70e000 100%);
+    transition: width 0.08s linear;
+  }
+
+  .server-list-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 10px;
+    margin-top: 8px;
+  }
+  .server-card {
+    background: rgba(255, 255, 255, 0.72);
+    border: 1.5px solid #90e0ef;
+    border-radius: 12px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    cursor: pointer;
+    transition: transform 0.1s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  .server-card:hover {
+    border-color: #0096c7;
+    transform: translateY(-1px);
+  }
+  .server-card.selected {
+    background: linear-gradient(180deg, rgba(72, 202, 228, 0.35) 0%, rgba(255, 255, 255, 0.92) 100%);
+    border-color: #0077b6;
+    box-shadow: 0 0 12px rgba(0, 180, 216, 0.35);
+  }
+  .server-card-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-weight: 800;
+    font-size: 13px;
+    color: #023e8a;
+  }
+  .server-pop-pill {
+    font-size: 11px;
+    font-weight: 800;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #caf0f8;
+    color: #0077b6;
+  }
+  .server-card-sub {
+    font-size: 11.5px;
+    color: #00509d;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  #aero-players-panel {
+    position: fixed;
+    top: calc(max(12px, env(safe-area-inset-top)) + 48px);
+    right: max(14px, env(safe-area-inset-right));
+    z-index: 24;
+    width: 245px;
+    max-width: calc(100vw - 28px);
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.88);
+    border: 1.5px solid rgba(255, 255, 255, 0.95);
+    backdrop-filter: blur(12px);
+    box-shadow: 0 10px 26px rgba(0, 30, 60, 0.3);
+    padding: 10px;
+    display: none;
+    flex-direction: column;
+    gap: 6px;
+    color: #023e8a;
+    font-size: 12px;
+  }
+  .player-voice-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    background: rgba(202, 240, 248, 0.45);
+    padding: 5px 7px;
+    border-radius: 8px;
+  }
 `;
 document.head.appendChild(customEyeStyle);
 
@@ -283,9 +582,6 @@ function isTouchDevice() {
   );
 }
 
-// ==========================================
-// SISTEMA DE GUARDADO PERSISTENTE (localStorage)
-// ==========================================
 const STORAGE_KEY = 'frutiger_aero_profiles_v1';
 const ACTIVE_USER_KEY = 'frutiger_aero_active_user_v1';
 
@@ -305,6 +601,8 @@ const defaultState = {
   accessory: 'none',
   username: 'Explorador_Aero',
   answers: { q1: 'acuario', q2: 'relax', q3: 'no' },
+  selectedServerId: 'srv-acuario-1',
+  selfMonitorVoice: false,
   chromeTime: 'day',
   position: { x: 0, y: 1.2, z: 0 }
 };
@@ -356,6 +654,8 @@ function ensureContainer(id, className = '') {
 const uiLayer = ensureContainer('ui-layer');
 const gameHud = ensureContainer('game-hud');
 const emoteBar = ensureContainer('emote-bar');
+const playersPanel = ensureContainer('aero-players-panel');
+
 const chatBox = ensureContainer('aero-chat-box');
 chatBox.innerHTML = `
   <span id="chat-unread-badge" class="chat-unread-badge">0</span>
@@ -385,15 +685,11 @@ mobileControls.innerHTML = `
   </div>
 `;
 
-// ==========================================
-// TEXTURAS PROCEDURALES, BAZOOKA, SPRITE VOZ Y PERSONAJE 3D
-// ==========================================
 function createChromePanelTextures(isNight) {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 512;
   const ctx = canvas.getContext('2d');
-
   const grad = ctx.createLinearGradient(0, 0, 512, 512);
   if (isNight) {
     grad.addColorStop(0, '#1f2836');
@@ -406,11 +702,9 @@ function createChromePanelTextures(isNight) {
   }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
-
   ctx.strokeStyle = isNight ? '#0b0f17' : '#7b8794';
   ctx.lineWidth = 6;
   ctx.strokeRect(3, 3, 506, 506);
-
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -422,20 +716,11 @@ function createAeroArenaTexture() {
   canvas.width = 512;
   canvas.height = 512;
   const ctx = canvas.getContext('2d');
-
   ctx.fillStyle = '#f4f9fc';
   ctx.fillRect(0, 0, 512, 512);
-
   ctx.strokeStyle = '#bce0fd';
   ctx.lineWidth = 4;
   ctx.strokeRect(4, 4, 504, 504);
-
-  ctx.beginPath();
-  ctx.arc(256, 256, 70, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(0, 180, 216, 0.25)';
-  ctx.lineWidth = 6;
-  ctx.stroke();
-
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
@@ -445,28 +730,26 @@ function createAeroArenaTexture() {
 
 function createAeroBazookaMesh() {
   const bazooka = new THREE.Group();
-  const tubeMat = new THREE.MeshStandardMaterial({
-    color: 0xf8f9fa,
-    metalness: 0.85,
-    roughness: 0.14
-  });
-  const accentMat = new THREE.MeshPhysicalMaterial({
-    color: 0x00f5d4,
-    emissive: 0x00b4d8,
-    emissiveIntensity: 0.7,
-    roughness: 0.1,
-    clearcoat: 1
-  });
-
-  const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 1.85, 20), tubeMat);
+  const tube = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18, 0.2, 1.85, 20),
+    new THREE.MeshStandardMaterial({ color: 0xf8f9fa, metalness: 0.85, roughness: 0.14 })
+  );
   tube.rotation.x = Math.PI / 2;
   tube.castShadow = true;
   bazooka.add(tube);
 
-  const frontMuzzle = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.045, 10, 24), accentMat);
+  const frontMuzzle = new THREE.Mesh(
+    new THREE.TorusGeometry(0.2, 0.045, 10, 24),
+    new THREE.MeshPhysicalMaterial({
+      color: 0x00f5d4,
+      emissive: 0x00b4d8,
+      emissiveIntensity: 0.7,
+      roughness: 0.1,
+      clearcoat: 1
+    })
+  );
   frontMuzzle.position.z = 0.92;
   bazooka.add(frontMuzzle);
-
   return bazooka;
 }
 
@@ -475,10 +758,8 @@ function createVoiceIndicatorSprite() {
   canvas.width = 256;
   canvas.height = 128;
   const ctx = canvas.getContext('2d');
-
   ctx.clearRect(0, 0, 256, 128);
 
-  // Burbuja verde Frutiger Aero
   ctx.fillStyle = 'rgba(112, 224, 0, 0.92)';
   ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = 5;
@@ -487,22 +768,11 @@ function createVoiceIndicatorSprite() {
   ctx.fill();
   ctx.stroke();
 
-  // Ícono de micrófono
   ctx.fillStyle = '#032b43';
   ctx.beginPath();
   ctx.roundRect(86, 42, 30, 38, 15);
   ctx.fill();
-  ctx.strokeStyle = '#032b43';
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.arc(101, 66, 22, 0.15 * Math.PI, 0.85 * Math.PI);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(101, 88);
-  ctx.lineTo(101, 96);
-  ctx.stroke();
 
-  // Ondas sonoras a la derecha
   ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = 6;
   ctx.lineCap = 'round';
@@ -516,8 +786,7 @@ function createVoiceIndicatorSprite() {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.minFilter = THREE.LinearFilter;
-  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
-  const sprite = new THREE.Sprite(mat);
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
   sprite.scale.set(1.45, 0.72, 1);
   sprite.renderOrder = 25;
   sprite.visible = false;
@@ -571,7 +840,6 @@ function buildCharacterMesh(config) {
   body.receiveShadow = true;
   visualGroup.add(body);
 
-  // Banda superior que se vuelve amarilla de en medio hacia arriba al dar vómito
   const upperSickMat = new THREE.MeshPhysicalMaterial({
     color: sickYellowColor.clone(),
     transmission: 0.55,
@@ -598,7 +866,6 @@ function buildCharacterMesh(config) {
   );
   visualGroup.add(innerCore);
 
-  // Ojos normales
   const eyeMat = new THREE.MeshStandardMaterial({ color: 0x021d3a, roughness: 0.15 });
   const leftEye = new THREE.Mesh(new THREE.SphereGeometry(0.12, 14, 14), eyeMat);
   leftEye.position.set(-0.32, 0.18, 0.93);
@@ -606,7 +873,6 @@ function buildCharacterMesh(config) {
   rightEye.position.set(0.32, 0.18, 0.93);
   visualGroup.add(leftEye, rightEye);
 
-  // Ojos entrecerrados / cerrados para saludar, amor o vómito
   const squintGroup = new THREE.Group();
   squintGroup.visible = false;
   const squintBarGeo = new THREE.BoxGeometry(0.24, 0.055, 0.05);
@@ -617,7 +883,6 @@ function buildCharacterMesh(config) {
   squintGroup.add(leftSquint, rightSquint);
   visualGroup.add(squintGroup);
 
-  // Corazoncitos flotantes para emote de amor
   const heartsGroup = new THREE.Group();
   heartsGroup.visible = false;
   const heartGeo = createHeartGeometry();
@@ -642,7 +907,6 @@ function buildCharacterMesh(config) {
   });
   visualGroup.add(heartsGroup);
 
-  // Partículas/chorro de vómito verde
   const vomitGroup = new THREE.Group();
   vomitGroup.visible = false;
   const vomitMat = new THREE.MeshStandardMaterial({
@@ -655,11 +919,7 @@ function buildCharacterMesh(config) {
   for (let i = 0; i < 14; i++) {
     const drop = new THREE.Mesh(new THREE.SphereGeometry(0.11 + (i % 3) * 0.03, 10, 10), vomitMat);
     vomitGroup.add(drop);
-    vomitDrops.push({
-      mesh: drop,
-      seed: i * 0.73,
-      spreadX: ((i % 5) - 2) * 0.14
-    });
+    vomitDrops.push({ mesh: drop, seed: i * 0.73, spreadX: ((i % 5) - 2) * 0.14 });
   }
   visualGroup.add(vomitGroup);
 
@@ -700,65 +960,52 @@ function buildCharacterMesh(config) {
   visualGroup.add(starsGroup);
 
   if (config.outfit === 'ring') {
-    const ringMat = new THREE.MeshPhysicalMaterial({
-      color: 0x90e0ef,
-      roughness: 0.1,
-      metalness: 0.2,
-      clearcoat: 1
-    });
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.28, 0.1, 12, 36), ringMat);
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(1.28, 0.1, 12, 36),
+      new THREE.MeshPhysicalMaterial({ color: 0x90e0ef, roughness: 0.1, metalness: 0.2, clearcoat: 1 })
+    );
     ring.rotation.x = Math.PI / 2.3;
     ring.castShadow = true;
     visualGroup.add(ring);
   } else if (config.outfit === 'scarf') {
-    const scarfMat = new THREE.MeshStandardMaterial({ color: 0x70e000, roughness: 0.3 });
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.16, 12, 28), scarfMat);
+    const collar = new THREE.Mesh(
+      new THREE.TorusGeometry(0.88, 0.16, 12, 28),
+      new THREE.MeshStandardMaterial({ color: 0x70e000, roughness: 0.3 })
+    );
     collar.rotation.x = Math.PI / 2;
     collar.position.y = -0.45;
     collar.castShadow = true;
     visualGroup.add(collar);
   } else if (config.outfit === 'core') {
-    const armorMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      metalness: 0.6,
-      roughness: 0.15
-    });
-    const belt = new THREE.Mesh(new THREE.CylinderGeometry(1.03, 1.03, 0.24, 24), armorMat);
+    const belt = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.03, 1.03, 0.24, 24),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.6, roughness: 0.15 })
+    );
     belt.position.y = -0.15;
     belt.castShadow = true;
     visualGroup.add(belt);
   }
 
   if (config.accessory === 'halo') {
-    const haloMat = new THREE.MeshStandardMaterial({
-      color: 0xfff3b0,
-      emissive: 0xffd166,
-      emissiveIntensity: 0.8
-    });
-    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.06, 12, 28), haloMat);
+    const halo = new THREE.Mesh(
+      new THREE.TorusGeometry(0.55, 0.06, 12, 28),
+      new THREE.MeshStandardMaterial({ color: 0xfff3b0, emissive: 0xffd166, emissiveIntensity: 0.8 })
+    );
     halo.rotation.x = Math.PI / 2;
     halo.position.y = 1.32;
     visualGroup.add(halo);
   } else if (config.accessory === 'visor') {
-    const visorMat = new THREE.MeshPhysicalMaterial({
-      color: 0x00f5d4,
-      transmission: 0.7,
-      roughness: 0.05,
-      clearcoat: 1
-    });
     const visor = new THREE.Mesh(
       new THREE.CylinderGeometry(1.04, 1.04, 0.32, 24, 1, true, -Math.PI / 3, (2 * Math.PI) / 3),
-      visorMat
+      new THREE.MeshPhysicalMaterial({ color: 0x00f5d4, transmission: 0.7, roughness: 0.05, clearcoat: 1 })
     );
     visor.position.y = 0.18;
     visualGroup.add(visor);
   } else if (config.accessory === 'crown') {
-    const crownMat = new THREE.MeshStandardMaterial({
-      color: 0xffbe0b,
-      metalness: 0.8,
-      roughness: 0.15
-    });
-    const crown = new THREE.Mesh(new THREE.ConeGeometry(0.35, 0.45, 6), crownMat);
+    const crown = new THREE.Mesh(
+      new THREE.ConeGeometry(0.35, 0.45, 6),
+      new THREE.MeshStandardMaterial({ color: 0xffbe0b, metalness: 0.8, roughness: 0.15 })
+    );
     crown.position.y = 1.2;
     crown.castShadow = true;
     visualGroup.add(crown);
@@ -821,7 +1068,6 @@ function updateCharacterBlink(characterMesh, dt) {
 function applyEmoteAnimationToRig(rig, emoteId, progressRatio, elapsed) {
   if (!rig) return;
 
-  // Reset limpio al inicio de cada frame
   rig.leftEye.visible = true;
   rig.rightEye.visible = true;
   rig.squintGroup.visible = false;
@@ -838,14 +1084,11 @@ function applyEmoteAnimationToRig(rig, emoteId, progressRatio, elapsed) {
   if (!emoteId) return;
 
   if (emoteId === 'wave') {
-    // Ojos entrecerrados alegres + saludo
     rig.leftEye.visible = false;
     rig.rightEye.visible = false;
     rig.squintGroup.visible = true;
     rig.leftSquint.rotation.z = 0.28;
     rig.rightSquint.rotation.z = -0.28;
-    rig.leftSquint.scale.set(1.1, 0.85, 1);
-    rig.rightSquint.scale.set(1.1, 0.85, 1);
     rig.visualGroup.rotation.z = Math.sin(elapsed * 12) * 0.2;
     rig.visualGroup.position.y = Math.abs(Math.sin(elapsed * 8)) * 0.14;
   } else if (emoteId === 'confused') {
@@ -864,15 +1107,9 @@ function applyEmoteAnimationToRig(rig, emoteId, progressRatio, elapsed) {
     rig.starsGroup.rotation.y += 0.08;
     rig.visualGroup.rotation.z = Math.sin(elapsed * 14) * 0.22;
   } else if (emoteId === 'love') {
-    // Ojos entrecerrados tiernos + 3 corazoncitos subiendo
     rig.leftEye.visible = false;
     rig.rightEye.visible = false;
     rig.squintGroup.visible = true;
-    rig.leftSquint.rotation.z = 0.34;
-    rig.rightSquint.rotation.z = -0.34;
-    rig.leftSquint.scale.set(1.15, 0.8, 1);
-    rig.rightSquint.scale.set(1.15, 0.8, 1);
-
     rig.heartsGroup.visible = true;
     rig.hearts.forEach((h) => {
       const cycle = (elapsed * 0.9 + h.phase) % 1;
@@ -880,44 +1117,23 @@ function applyEmoteAnimationToRig(rig, emoteId, progressRatio, elapsed) {
       h.mesh.position.x = h.x + Math.sin(elapsed * 3.5 + h.phase) * 0.14;
       const pulse = Math.sin(cycle * Math.PI) * h.scale;
       h.mesh.scale.setScalar(Math.max(0.05, pulse));
-      h.mesh.rotation.y = Math.sin(elapsed * 2.5 + h.phase) * 0.35;
     });
   } else if (emoteId === 'vomit') {
-    // Fase 1 (0 -> 0.55): se pone amarillo de la parte de enmedio hacia arriba
-    // Fase 2 (0.55 -> 1): cierra los ojos y vomita hacia adelante
     const yellowProgress = Math.min(1, progressRatio / 0.55);
     rig.upperSickDome.visible = true;
     rig.upperSickMat.opacity = yellowProgress * 0.88;
-    const domeScaleY = 0.45 + yellowProgress * 0.57;
-    rig.upperSickDome.scale.set(1.01, domeScaleY, 1.01);
-    rig.upperSickDome.position.y = (1 - domeScaleY) * 0.48;
-
     if (progressRatio >= 0.52) {
-      // Cierra los ojos por completo al vomitar
       rig.leftEye.visible = false;
       rig.rightEye.visible = false;
       rig.squintGroup.visible = true;
-      rig.leftSquint.rotation.z = 0;
-      rig.rightSquint.rotation.z = 0;
-      rig.leftSquint.scale.set(1.2, 0.45, 1);
-      rig.rightSquint.scale.set(1.2, 0.45, 1);
-
       rig.visualGroup.rotation.x = 0.24;
       rig.vomitGroup.visible = true;
       const vomitPhase = (progressRatio - 0.52) / 0.48;
-
       rig.vomitDrops.forEach((d, idx) => {
         const t = (vomitPhase * 1.6 + idx * 0.08) % 1;
-        d.mesh.position.set(
-          d.spreadX + Math.sin(elapsed * 22 + d.seed) * 0.08,
-          -0.05 - t * t * 0.85,
-          0.95 + t * 1.55
-        );
-        const s = Math.sin(t * Math.PI) * (0.7 + (idx % 3) * 0.25);
-        d.mesh.scale.setScalar(Math.max(0.05, s));
+        d.mesh.position.set(d.spreadX + Math.sin(elapsed * 22 + d.seed) * 0.08, -0.05 - t * t * 0.85, 0.95 + t * 1.55);
+        d.mesh.scale.setScalar(Math.max(0.05, Math.sin(t * Math.PI) * 0.85));
       });
-    } else {
-      rig.visualGroup.rotation.x = Math.sin(elapsed * 18) * 0.08 * yellowProgress;
     }
   }
 }
@@ -927,7 +1143,6 @@ function createNameTagSprite(username) {
   canvas.width = 512;
   canvas.height = 128;
   const ctx = canvas.getContext('2d');
-
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
   const grad = ctx.createLinearGradient(0, 18, 0, 110);
@@ -935,25 +1150,10 @@ function createNameTagSprite(username) {
   grad.addColorStop(1, 'rgba(144, 224, 239, 0.85)');
   ctx.fillStyle = grad;
 
-  const x = 36;
-  const y = 22;
-  const w = canvas.width - 72;
-  const h = canvas.height - 44;
-  const r = 34;
-
+  const x = 36, y = 22, w = canvas.width - 72, h = canvas.height - 44, r = 34;
   ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
+  ctx.roundRect(x, y, w, h, r);
   ctx.fill();
-
   ctx.lineWidth = 5;
   ctx.strokeStyle = '#ffffff';
   ctx.stroke();
@@ -966,16 +1166,12 @@ function createNameTagSprite(username) {
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.minFilter = THREE.LinearFilter;
-  const mat = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false });
-  const sprite = new THREE.Sprite(mat);
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false }));
   sprite.scale.set(2.2, 0.55, 1);
   sprite.renderOrder = 20;
   return sprite;
 }
 
-// ==========================================
-// ELEMENTOS 3D DE BIOMAS Y TERRENO
-// ==========================================
 function createDetailedFish(primaryColor = 0xff7b00, stripeColor = 0xffffff) {
   const fish = new THREE.Group();
   const body = new THREE.Mesh(
@@ -992,7 +1188,6 @@ function createDetailedFish(primaryColor = 0xff7b00, stripeColor = 0xffffff) {
   tail.rotation.x = -Math.PI / 2;
   tail.position.z = -0.68;
   fish.add(tail);
-
   fish.userData.tail = tail;
   return fish;
 }
@@ -1026,36 +1221,25 @@ function createLoraxCityTree(canopyColor = 0x70e000, accentColor = 0x00f5d4) {
   const tier1 = new THREE.Mesh(new THREE.ConeGeometry(1.55, 2.2, 18), leafMat);
   tier1.position.y = 4.2;
   tier1.castShadow = true;
-
   const tier2 = new THREE.Mesh(new THREE.ConeGeometry(1.15, 1.9, 18), leafMat);
   tier2.position.y = 5.3;
   tier2.castShadow = true;
-
   tree.add(tier1, tier2);
   return tree;
 }
 
 function getRiverDistance(mapType, x, z) {
-  if (mapType === 'cielo') {
-    const riverCenterX = Math.sin(z * 0.018) * 48 + 26;
-    return Math.abs(x - riverCenterX);
-  }
-  if (mapType === 'acuario') {
-    const riverCenterZ = Math.cos(x * 0.025) * 28 - 22;
-    return Math.abs(z - riverCenterZ);
-  }
-  const riverCenterX = Math.sin(z * 0.02) * 18 + 34;
-  return Math.abs(x - riverCenterX);
+  if (mapType === 'cielo') return Math.abs(x - (Math.sin(z * 0.018) * 48 + 26));
+  if (mapType === 'acuario') return Math.abs(z - (Math.cos(x * 0.025) * 28 - 22));
+  return Math.abs(x - (Math.sin(z * 0.02) * 18 + 34));
 }
 
 function getTerrainHeight(mapType, x, z) {
   if (mapType === 'chrome') return 0;
-
   if (mapType === 'ctf') {
-    const dGreen = Math.hypot(x - -55, z - -45);
-    const dBlue = Math.hypot(x - 58, z - -42);
-    const dRed = Math.hypot(x - 0, z - 68);
-    if (dGreen < 11 || dBlue < 11 || dRed < 11) return 0.65;
+    if (Math.hypot(x + 55, z + 45) < 11 || Math.hypot(x - 58, z + 42) < 11 || Math.hypot(x, z - 68) < 11) {
+      return 0.65;
+    }
     return 0;
   }
 
@@ -1065,23 +1249,19 @@ function getTerrainHeight(mapType, x, z) {
 
   if (mapType === 'cielo') {
     const plains =
-      (Math.sin(x * 0.018) * Math.cos(z * 0.018) * 7.5 +
-        Math.sin(x * 0.009 + z * 0.011) * 9.0) *
-      flatFactor;
-    const riverWidth = 14;
-    if (riverDist < riverWidth) {
-      const riverFactor = Math.cos((riverDist / riverWidth) * (Math.PI / 2));
-      return plains * (1 - riverFactor * 0.85) - riverFactor * 2.2;
+      (Math.sin(x * 0.018) * Math.cos(z * 0.018) * 7.5 + Math.sin(x * 0.009 + z * 0.011) * 9.0) * flatFactor;
+    if (riverDist < 14) {
+      const rf = Math.cos((riverDist / 14) * (Math.PI / 2));
+      return plains * (1 - rf * 0.85) - rf * 2.2;
     }
     return plains;
   }
 
   if (mapType === 'acuario') {
     const dunes = Math.sin(x * 0.06) * Math.cos(z * 0.06) * 2.2 * flatFactor;
-    const riverWidth = 11;
-    if (riverDist < riverWidth) {
-      const riverFactor = Math.cos((riverDist / riverWidth) * (Math.PI / 2));
-      return dunes - riverFactor * 1.8;
+    if (riverDist < 11) {
+      const rf = Math.cos((riverDist / 11) * (Math.PI / 2));
+      return dunes - rf * 1.8;
     }
     return dunes;
   }
@@ -1090,10 +1270,9 @@ function getTerrainHeight(mapType, x, z) {
   if (distFromCenter > 28 && distFromCenter < 55) baseH = 1.2;
   else if (distFromCenter >= 55 && distFromCenter < 95) baseH = 2.4;
 
-  const riverWidth = 9;
-  if (riverDist < riverWidth) {
-    const riverFactor = Math.cos((riverDist / riverWidth) * (Math.PI / 2));
-    return baseH - riverFactor * 1.6;
+  if (riverDist < 9) {
+    const rf = Math.cos((riverDist / 9) * (Math.PI / 2));
+    return baseH - rf * 1.6;
   }
   return baseH;
 }
@@ -1106,20 +1285,15 @@ function buildRiverMesh(scene, mapType, length, width, waterLevelY, colorHex) {
   for (let i = 0; i < pos.count; i++) {
     const lx = pos.getX(i);
     const lz = pos.getZ(i);
-
     if (mapType === 'cielo') {
-      const centerX = Math.sin(lz * 0.018) * 48 + 26;
-      pos.setX(i, lx + centerX);
+      pos.setX(i, lx + Math.sin(lz * 0.018) * 48 + 26);
       pos.setY(i, waterLevelY);
     } else if (mapType === 'acuario') {
-      const wx = lz;
-      const centerZ = Math.cos(wx * 0.025) * 28 - 22;
-      pos.setX(i, wx);
-      pos.setZ(i, lx + centerZ);
+      pos.setX(i, lz);
+      pos.setZ(i, lx + Math.cos(lz * 0.025) * 28 - 22);
       pos.setY(i, waterLevelY);
     } else {
-      const centerX = Math.sin(lz * 0.02) * 18 + 34;
-      pos.setX(i, lx + centerX);
+      pos.setX(i, lx + Math.sin(lz * 0.02) * 18 + 34);
       pos.setY(i, waterLevelY);
     }
   }
@@ -1142,16 +1316,14 @@ function buildRiverMesh(scene, mapType, length, width, waterLevelY, colorHex) {
 }
 
 function buildGiantMountains(scene, colliders, baseColorHex, peakColorHex, radius = 148) {
-  const mountainCount = 24;
   const baseMat = new THREE.MeshStandardMaterial({ color: baseColorHex, roughness: 0.45 });
   const peakMat = new THREE.MeshPhysicalMaterial({ color: peakColorHex, roughness: 0.15, clearcoat: 0.8 });
 
-  for (let i = 0; i < mountainCount; i++) {
-    const angle = (i / mountainCount) * Math.PI * 2;
+  for (let i = 0; i < 24; i++) {
+    const angle = (i / 24) * Math.PI * 2;
     const dist = radius + (i % 2 === 0 ? 4 : -4);
     const x = Math.cos(angle) * dist;
     const z = Math.sin(angle) * dist;
-
     const mtnRadius = 26 + (i % 4) * 7;
     const mtnHeight = 45 + (i % 5) * 11;
 
@@ -1162,8 +1334,7 @@ function buildGiantMountains(scene, colliders, baseColorHex, peakColorHex, radiu
     mtnGroup.add(body);
 
     const capHeight = mtnHeight * 0.34;
-    const capRadius = mtnRadius * 0.34;
-    const cap = new THREE.Mesh(new THREE.ConeGeometry(capRadius, capHeight, 10), peakMat);
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(mtnRadius * 0.34, capHeight, 10), peakMat);
     cap.position.y = mtnHeight - capHeight / 2 - 1.9;
     mtnGroup.add(cap);
 
@@ -1195,11 +1366,8 @@ function buildWorldByMode(scene, config) {
     scene.background = new THREE.Color(isNight ? 0x060911 : 0xb8c4d0);
     scene.fog = new THREE.FogExp2(isNight ? 0x090e1a : 0xcbd5e1, 0.012);
 
-    const metalTex = createChromePanelTextures(isNight);
-    const floorTex = metalTex.clone();
-    floorTex.needsUpdate = true;
+    const floorTex = createChromePanelTextures(isNight);
     floorTex.repeat.set(24, 24);
-
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(210, 210),
       new THREE.MeshStandardMaterial({ map: floorTex, metalness: 0.9, roughness: 0.16 })
@@ -1220,10 +1388,7 @@ function buildWorldByMode(scene, config) {
     for (let i = 0; i < 16; i++) {
       const ang = (i / 16) * Math.PI * 2;
       const rad = 14 + (i % 4) * 14;
-      const ox = Math.cos(ang) * rad;
-      const oz = Math.sin(ang) * rad;
       const oy = 1.4 + (i % 3) * 1.2;
-
       const orbGroup = new THREE.Group();
       const core = new THREE.Mesh(orbGeo, orbMat);
       const halo = new THREE.Mesh(
@@ -1231,11 +1396,10 @@ function buildWorldByMode(scene, config) {
         new THREE.MeshBasicMaterial({ color: isNight ? 0x90e0ef : 0xffffff })
       );
       orbGroup.add(core, halo);
-      orbGroup.position.set(ox, oy, oz);
+      orbGroup.position.set(Math.cos(ang) * rad, oy, Math.sin(ang) * rad);
       scene.add(orbGroup);
       worldData.orbs.push({ mesh: orbGroup, halo, collected: false, baseY: oy });
     }
-
     return worldData;
   }
 
@@ -1243,10 +1407,9 @@ function buildWorldByMode(scene, config) {
     scene.background = new THREE.Color(0x0077b6);
     scene.fog = new THREE.FogExp2(0xade8f4, 0.0065);
 
-    const arenaTex = createAeroArenaTexture();
     const arenaFloor = new THREE.Mesh(
       new THREE.CylinderGeometry(114, 116, 1.5, 48),
-      new THREE.MeshStandardMaterial({ map: arenaTex, roughness: 0.18, metalness: 0.08 })
+      new THREE.MeshStandardMaterial({ map: createAeroArenaTexture(), roughness: 0.18, metalness: 0.08 })
     );
     arenaFloor.position.y = -0.75;
     arenaFloor.receiveShadow = true;
@@ -1263,7 +1426,6 @@ function buildWorldByMode(scene, config) {
     flagConfigs.forEach((fc) => {
       const baseGroup = new THREE.Group();
       baseGroup.position.set(fc.x, 0, fc.z);
-
       const pad = new THREE.Mesh(
         new THREE.CylinderGeometry(6.2, 7.0, 0.8, 28),
         new THREE.MeshStandardMaterial({ color: fc.color, roughness: 0.2 })
@@ -1297,7 +1459,6 @@ function buildWorldByMode(scene, config) {
       scene.add(baseGroup);
       worldData.flags.push({ ...fc, captured: false, mesh: baseGroup, cloth });
     });
-
     return worldData;
   }
 
@@ -1331,7 +1492,6 @@ function buildWorldByMode(scene, config) {
     }
     groundGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     groundGeo.computeVertexNormals();
-
     const floor = new THREE.Mesh(groundGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3 }));
     floor.receiveShadow = true;
     scene.add(floor);
@@ -1351,12 +1511,7 @@ function buildWorldByMode(scene, config) {
       worldData.colliders.push({ x, z, radius: 1.4 });
     }
 
-    const fishPalettes = [
-      [0xff7b00, 0xffffff],
-      [0xffbe0b, 0x0077b6],
-      [0x00f5d4, 0xffffff],
-      [0xff006e, 0xffd166]
-    ];
+    const fishPalettes = [[0xff7b00, 0xffffff], [0xffbe0b, 0x0077b6], [0x00f5d4, 0xffffff], [0xff006e, 0xffd166]];
     for (let i = 0; i < 28; i++) {
       const [c1, c2] = fishPalettes[i % fishPalettes.length];
       const fish = createDetailedFish(c1, c2);
@@ -1380,12 +1535,7 @@ function buildWorldByMode(scene, config) {
       const b = new THREE.Mesh(bubbleGeo, glassBubbleMat);
       b.position.set((Math.random() - 0.5) * 210, Math.random() * 22, (Math.random() - 0.5) * 210);
       scene.add(b);
-      worldData.bubbles.push({
-        mesh: b,
-        speed: 0.02 + Math.random() * 0.02,
-        offset: Math.random() * 6,
-        maxH: 26
-      });
+      worldData.bubbles.push({ mesh: b, speed: 0.02 + Math.random() * 0.02, offset: Math.random() * 6, maxH: 26 });
     }
   } else if (selectedBiome === 'cielo') {
     scene.background = new THREE.Color(0x0096c7);
@@ -1403,13 +1553,11 @@ function buildWorldByMode(scene, config) {
       const vz = pos.getZ(i);
       const vy = getTerrainHeight('cielo', vx, vz);
       pos.setY(i, vy);
-      const t = Math.min(1, Math.max(0, (vy + 4) / 16));
-      const col = cDeepGreen.clone().lerp(cBrightGreen, t);
+      const col = cDeepGreen.clone().lerp(cBrightGreen, Math.min(1, Math.max(0, (vy + 4) / 16)));
       colors.push(col.r, col.g, col.b);
     }
     groundGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     groundGeo.computeVertexNormals();
-
     const terrain = new THREE.Mesh(groundGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45 }));
     terrain.receiveShadow = true;
     scene.add(terrain);
@@ -1451,7 +1599,6 @@ function buildWorldByMode(scene, config) {
       pos.setY(i, getTerrainHeight('ciudad', pos.getX(i), pos.getZ(i)));
     }
     groundGeo.computeVertexNormals();
-
     const baseFloor = new THREE.Mesh(
       groundGeo,
       new THREE.MeshStandardMaterial({ color: 0xe0fbfc, roughness: 0.2, metalness: 0.05 })
@@ -1461,36 +1608,6 @@ function buildWorldByMode(scene, config) {
 
     buildRiverMesh(scene, 'ciudad', 300, 18, -0.35, 0x00f5d4);
     buildGiantMountains(scene, worldData.colliders, 0x48cae4, 0xffffff, 148);
-
-    const archMat = new THREE.MeshPhysicalMaterial({
-      color: 0x90e0ef,
-      transmission: 0.85,
-      transparent: true,
-      roughness: 0.05,
-      clearcoat: 1
-    });
-
-    for (let i = 0; i < 12; i++) {
-      const angle = (i / 12) * Math.PI * 2;
-      const ax = Math.cos(angle) * 42;
-      const az = Math.sin(angle) * 42;
-      if (getRiverDistance('ciudad', ax, az) < 12) continue;
-
-      const arch = new THREE.Mesh(new THREE.TorusGeometry(9, 0.65, 12, 32, Math.PI), archMat);
-      arch.position.set(ax, 1.2, az);
-      arch.rotation.y = -angle + Math.PI / 2;
-      arch.castShadow = true;
-      scene.add(arch);
-
-      const tx = Math.cos(angle + 0.14) * 45;
-      const tz = Math.sin(angle + 0.14) * 45;
-      if (getRiverDistance('ciudad', tx, tz) >= 12) {
-        const tree = createLoraxCityTree(0x70e000, 0x00b4d8);
-        tree.position.set(tx, getTerrainHeight('ciudad', tx, tz), tz);
-        scene.add(tree);
-        worldData.colliders.push({ x: tx, z: tz, radius: 1.5 });
-      }
-    }
   }
 
   const mapLimit = MAP_LIMITS[selectedBiome] || 135;
@@ -1504,9 +1621,80 @@ function buildWorldByMode(scene, config) {
   return worldData;
 }
 
-// ==========================================
-// PANTALLAS DE BIENVENIDA, CUESTIONARIO Y CREADOR
-// ==========================================
+function showInitialLoadingScreen(onComplete) {
+  gameHud.style.display = 'none';
+  emoteBar.style.display = 'none';
+  chatBox.style.display = 'none';
+  playersPanel.style.display = 'none';
+  mobileControls.style.display = 'none';
+  uiLayer.style.display = 'none';
+
+  const bootEl = document.createElement('div');
+  bootEl.id = 'aero-boot-screen';
+  bootEl.className = 'aero-boot-screen';
+  bootEl.style.backgroundImage = `url("${startBgImage}")`;
+
+  bootEl.innerHTML = `
+    <div class="balloon-title-wrap">
+      <h1 class="balloon-title-text">FRUTIGER HFRIEND</h1>
+    </div>
+
+    <div class="boot-loader-bottom">
+      <div class="boot-loader-meta">
+        <span id="boot-status-label">Cargando entorno Frutiger Aero...</span>
+        <span id="boot-percent-label">0%</span>
+      </div>
+      <div class="boot-progress-track">
+        <div id="boot-progress-fill" class="boot-progress-fill"></div>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(bootEl);
+
+  const fillEl = document.getElementById('boot-progress-fill');
+  const pctEl = document.getElementById('boot-percent-label');
+  const statusEl = document.getElementById('boot-status-label');
+
+  const steps = [
+    { at: 15, text: 'Preparando burbujas y reflejos...' },
+    { at: 45, text: 'Sincronizando emotes y audio...' },
+    { at: 75, text: 'Conectando sistema de servidores...' },
+    { at: 95, text: '¡Casi listo!' }
+  ];
+
+  let progress = 0;
+  let finished = false;
+
+  const interval = setInterval(() => {
+    if (finished) return;
+    const increment = progress < 65 ? 1.6 : progress < 90 ? 1.1 : 0.75;
+    progress = Math.min(100, progress + increment);
+
+    const rounded = Math.floor(progress);
+    if (fillEl) fillEl.style.width = `${progress}%`;
+    if (pctEl) pctEl.textContent = `${rounded}%`;
+
+    const activeStep = [...steps].reverse().find((s) => rounded >= s.at);
+    if (activeStep && statusEl) {
+      statusEl.textContent = activeStep.text;
+    }
+
+    if (progress >= 100) {
+      finished = true;
+      clearInterval(interval);
+      if (pctEl) pctEl.textContent = '100%';
+      setTimeout(() => {
+        bootEl.classList.add('fade-out');
+        setTimeout(() => {
+          bootEl.remove();
+          onComplete();
+        }, 560);
+      }, 220);
+    }
+  }, 80);
+}
+
 let activeWorldCleanup = null;
 
 function stopPreviewLoop() {
@@ -1525,6 +1713,7 @@ function showWelcomeScreen() {
 
   gameHud.style.display = 'none';
   emoteBar.style.display = 'none';
+  playersPanel.style.display = 'none';
   chatBox.style.display = 'none';
   chatBox.classList.remove('expanded');
   mobileControls.style.display = 'none';
@@ -1544,7 +1733,7 @@ function showWelcomeScreen() {
       <div class="aero-window" style="max-width: 460px;">
         <div class="aero-titlebar">
           <span>${EYES_ICON_HTML}Frutiger Aero 3D — Perfil Guardado</span>
-          <span>v1.0</span>
+          <span>v1.2</span>
         </div>
         <div class="aero-content" style="text-align:center;">
           <div class="profile-avatar-box" style="background:${hexBg};">
@@ -1552,12 +1741,13 @@ function showWelcomeScreen() {
             <span class="avatar-eye-dot"></span>
           </div>
           <h2>¡Hola de nuevo, ${playerConfig.username}!</h2>
-          <p>Tu personaje y configuración están guardados en este dispositivo.</p>
+          <p>Elige un servidor, entra directo o edita tu burbuja.</p>
           <div style="display:flex; flex-direction:column; gap:10px; margin-top:16px;">
             <button id="btn-continue-saved" class="aero-btn">&#9654; Continuar con ${playerConfig.username}</button>
+            <button id="btn-open-servers" class="aero-btn secondary">&#128421; Lista de Servidores y Salas</button>
             <button id="btn-quick-metro" class="aero-btn secondary">&#128646; Entrar Directo a Supervivencia Metro</button>
-            <button id="btn-edit-saved" class="aero-btn secondary">&#9998; Editar Personaje o Modo</button>
-            <button id="btn-new-profile" class="aero-btn secondary">+ Nuevo Perfil / Cambiar Cuenta</button>
+            <button id="btn-edit-saved" class="aero-btn secondary">&#9998; Editar Personaje</button>
+            <button id="btn-new-profile" class="aero-btn secondary">+ Nuevo Perfil</button>
           </div>
         </div>
       </div>
@@ -1569,9 +1759,16 @@ function showWelcomeScreen() {
       launchSelectedWorld();
     });
 
+    document.getElementById('btn-open-servers').addEventListener('click', () => {
+      audioEngine.playUiClick();
+      showQuestionnaireScreen(profileNames);
+    });
+
     document.getElementById('btn-quick-metro').addEventListener('click', () => {
       audioEngine.playUiClick();
       playerConfig.answers = { ...(playerConfig.answers || {}), q2: 'metro' };
+      playerConfig.selectedServerId = 'srv-metro-4';
+      playerConfig.joinRoomCode = 'METR4';
       savePlayerProfile(playerConfig);
       launchSelectedWorld();
     });
@@ -1587,7 +1784,7 @@ function showWelcomeScreen() {
         ...defaultState,
         username: `Explorador_${Math.floor(100 + Math.random() * 900)}`
       };
-      showQuestionnaireScreen();
+      showQuestionnaireScreen(profileNames);
     });
     return;
   }
@@ -1602,29 +1799,52 @@ function showQuestionnaireScreen(existingNames = []) {
   const q1 = playerConfig.answers?.q1 || 'acuario';
   const q2 = playerConfig.answers?.q2 || 'relax';
   const q3 = playerConfig.answers?.q3 || 'no';
+  const selectedSrvId = playerConfig.selectedServerId || 'srv-acuario-1';
 
   uiLayer.innerHTML = `
-    <div class="aero-window" style="max-width: 560px;">
+    <div class="aero-window" style="max-width: 620px;">
       <div class="aero-titlebar">
-        <span>${EYES_ICON_HTML}Configuración de Mundo Frutiger Aero</span>
+        <span>${EYES_ICON_HTML}Servidores y Configuración de Mundo</span>
         <span>Paso 1 de 2</span>
       </div>
       <div class="aero-content">
-        <h2>Elige tu Experiencia</h2>
-        <p>Personaliza tu nombre, bioma y modo de juego antes de entrar.</p>
+        <h2>Elige Servidor y Modo</h2>
+        <p>Selecciona un servidor activo, crea una sala nueva o entra con código.</p>
 
         <div class="question-card">
           <label for="input-username">Nombre de Explorador</label>
           <input id="input-username" class="aero-input" style="margin:0;" maxlength="18" value="${playerConfig.username}" />
           ${
             existingNames.length > 0
-              ? `<div style="margin-top:8px; font-size:12px; color:#00509d;">Perfiles guardados: ${existingNames.join(', ')}</div>`
+              ? `<div style="margin-top:6px; font-size:12px; color:#00509d;">Perfiles: ${existingNames.join(', ')}</div>`
               : ''
           }
         </div>
 
         <div class="question-card">
-          <label>1. ¿Qué bioma Frutiger Aero prefieres?</label>
+          <label>Servidores Disponibles</label>
+          <div class="server-list-grid" id="server-list-grid">
+            ${AERO_SERVERS.map((srv) => {
+              const isSel = srv.id === selectedSrvId;
+              const livePop = srv.roomCode === playerConfig.joinRoomCode ? 1 : 0;
+              return `
+                <div class="server-card ${isSel ? 'selected' : ''}" data-srv-id="${srv.id}">
+                  <div class="server-card-top">
+                    <span>${srv.name}</span>
+                    <span class="server-pop-pill">${livePop}/${srv.maxPlayers} jug.</span>
+                  </div>
+                  <div class="server-card-sub">
+                    <span>${srv.tag}</span>
+                    <strong>Sala: ${srv.roomCode}</strong>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <div class="question-card">
+          <label>1. Bioma Frutiger Aero</label>
           <div class="aero-options" id="q1-options">
             <button type="button" class="option-btn ${q1 === 'acuario' ? 'selected' : ''}" data-val="acuario">&#128032; Acuario Cristal</button>
             <button type="button" class="option-btn ${q1 === 'cielo' ? 'selected' : ''}" data-val="cielo">&#9729; Cielo &amp; Colinas</button>
@@ -1633,25 +1853,26 @@ function showQuestionnaireScreen(existingNames = []) {
         </div>
 
         <div class="question-card">
-          <label>2. ¿Qué modo quieres jugar?</label>
+          <label>2. Modo de Juego</label>
           <div class="aero-options" id="q2-options">
             <button type="button" class="option-btn ${q2 === 'relax' ? 'selected' : ''}" data-val="relax">&#127754; Exploración Relax</button>
             <button type="button" class="option-btn ${q2 === 'coleccion' ? 'selected' : ''}" data-val="coleccion">&#129680; Chrome &amp; Orbes</button>
             <button type="button" class="option-btn ${q2 === 'velocidad' ? 'selected' : ''}" data-val="velocidad">&#128681; Banderas &amp; Bazooka</button>
-            <button type="button" class="option-btn ${q2 === 'metro' ? 'selected' : ''}" data-val="metro">&#128646; Supervivencia Metro (3 min)</button>
+            <button type="button" class="option-btn ${q2 === 'metro' ? 'selected' : ''}" data-val="metro">&#128646; Supervivencia Metro</button>
           </div>
         </div>
 
         <div class="question-card">
-          <label>3. ¿Unirte a una sala multijugador por código? (Opcional)</label>
+          <label>3. Tipo de Entrada a Sala</label>
           <div class="aero-options" id="q3-options" style="margin-bottom:8px;">
-            <button type="button" class="option-btn ${q3 === 'no' ? 'selected' : ''}" data-val="no">Crear Sala Nueva</button>
-            <button type="button" class="option-btn ${q3 === 'yes' ? 'selected' : ''}" data-val="yes">Unirme por Código</button>
+            <button type="button" class="option-btn ${q3 === 'no' ? 'selected' : ''}" data-val="no">Usar Servidor / Crear Sala</button>
+            <button type="button" class="option-btn ${q3 === 'yes' ? 'selected' : ''}" data-val="yes">Unirme por Código Manual</button>
           </div>
-          <input id="input-room-code" class="aero-input" style="margin:0; display:${q3 === 'yes' ? 'block' : 'none'}; text-transform:uppercase;" maxlength="6" placeholder="Código de sala (Ej. A7K2)" value="${playerConfig.joinRoomCode || ''}" />
+          <input id="input-room-code" class="aero-input" style="margin:0; display:${q3 === 'yes' ? 'block' : 'none'}; text-transform:uppercase;" maxlength="6" placeholder="Código de sala (Ej. AERO1)" value="${playerConfig.joinRoomCode || ''}" />
         </div>
 
-        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:14px;">
+        <div style="display:flex; justify-content:space-between; gap:10px; margin-top:14px;">
+          <button id="btn-back-welcome" class="aero-btn secondary">&#8592; Inicio</button>
           <button id="btn-to-creator" class="aero-btn">Siguiente: Personalizar Burbuja &#8594;</button>
         </div>
       </div>
@@ -1659,6 +1880,34 @@ function showQuestionnaireScreen(existingNames = []) {
   `;
 
   playerConfig.answers = { q1, q2, q3 };
+  playerConfig.selectedServerId = selectedSrvId;
+
+  const syncModeAndBiomeButtons = (biome, mode) => {
+    document.querySelectorAll('#q1-options .option-btn').forEach((b) => {
+      b.classList.toggle('selected', b.dataset.val === biome);
+    });
+    document.querySelectorAll('#q2-options .option-btn').forEach((b) => {
+      b.classList.toggle('selected', b.dataset.val === mode);
+    });
+  };
+
+  document.querySelectorAll('#server-list-grid .server-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      audioEngine.playUiClick();
+      document.querySelectorAll('#server-list-grid .server-card').forEach((c) => c.classList.remove('selected'));
+      card.classList.add('selected');
+      const srv = AERO_SERVERS.find((s) => s.id === card.dataset.srvId);
+      if (srv) {
+        playerConfig.selectedServerId = srv.id;
+        playerConfig.answers.q1 = srv.biome;
+        playerConfig.answers.q2 = srv.mode;
+        playerConfig.joinRoomCode = srv.roomCode;
+        syncModeAndBiomeButtons(srv.biome, srv.mode);
+        const roomInput = document.getElementById('input-room-code');
+        if (roomInput) roomInput.value = srv.roomCode;
+      }
+    });
+  });
 
   const bindOptionGroup = (containerId, key, afterSelect) => {
     const container = document.getElementById(containerId);
@@ -1680,12 +1929,22 @@ function showQuestionnaireScreen(existingNames = []) {
     if (roomInput) roomInput.style.display = val === 'yes' ? 'block' : 'none';
   });
 
+  document.getElementById('btn-back-welcome').addEventListener('click', () => {
+    audioEngine.playUiClick();
+    showWelcomeScreen();
+  });
+
   document.getElementById('btn-to-creator').addEventListener('click', () => {
     audioEngine.playUiClick();
     const nameVal = document.getElementById('input-username').value.trim();
     playerConfig.username = nameVal || 'Explorador_Aero';
     const roomVal = document.getElementById('input-room-code')?.value.trim().toUpperCase() || '';
-    playerConfig.joinRoomCode = playerConfig.answers.q3 === 'yes' ? roomVal : '';
+    if (playerConfig.answers.q3 === 'yes') {
+      playerConfig.joinRoomCode = roomVal;
+    } else if (!playerConfig.joinRoomCode) {
+      const srv = AERO_SERVERS.find((s) => s.id === playerConfig.selectedServerId);
+      playerConfig.joinRoomCode = srv?.roomCode || '';
+    }
     showCharacterCreator();
   });
 }
@@ -1885,16 +2144,9 @@ function showCharacterCreator() {
   });
 }
 
-// ==========================================
-// LANZADOR SEGURO (CONECTA CON main2.js)
-// ==========================================
 function getMetroStarterFn() {
-  if (typeof window.startMonsterHouseWorld === 'function') {
-    return window.startMonsterHouseWorld;
-  }
-  if (typeof startMonsterHouseWorld === 'function') {
-    return startMonsterHouseWorld;
-  }
+  if (typeof window.startMonsterHouseWorld === 'function') return window.startMonsterHouseWorld;
+  if (typeof startMonsterHouseWorld === 'function') return startMonsterHouseWorld;
   return null;
 }
 
@@ -1913,13 +2165,9 @@ function launchSelectedWorld() {
       uiLayer.style.display = 'flex';
       uiLayer.innerHTML = `
         <div class="aero-window" style="max-width:460px;">
-          <div class="aero-titlebar">
-            <span>${EYES_ICON_HTML}Aviso de Modo Metro</span>
-            <span>main2.js</span>
-          </div>
+          <div class="aero-titlebar"><span>${EYES_ICON_HTML}Aviso de Modo Metro</span><span>main2.js</span></div>
           <div class="aero-content" style="text-align:center;">
             <h2>No se encontró startMonsterHouseWorld</h2>
-            <p>Revisa que <code>src/main2.js</code> defina <code>startMonsterHouseWorld</code> (o <code>window.startMonsterHouseWorld</code>) y no tenga errores al cargar.</p>
             <button id="btn-back-from-metro-err" class="aero-btn" style="margin-top:12px;">Volver al Menú</button>
           </div>
         </div>
@@ -1930,13 +2178,16 @@ function launchSelectedWorld() {
 
     uiLayer.style.display = 'none';
     audioEngine.stopMusic();
-    metroStarter({
+    activeWorldCleanup = metroStarter({
       playerConfig,
       audioEngine,
+      SqueakyEchoVoiceController,
+      AERO_SERVERS,
       uiLayer,
       gameHud,
       emoteBar,
       chatBox,
+      playersPanel,
       mobileControls,
       EYES_ICON_HTML,
       isTouchDevice,
@@ -1944,22 +2195,15 @@ function launchSelectedWorld() {
       updateCharacterBlink,
       createNameTagSprite,
       savePlayerProfile,
-      onExitToMenu: () => {
-        showWelcomeScreen();
-      },
-      onEditCharacter: () => {
-        showCharacterCreator();
-      }
-    });
+      onExitToMenu: () => showWelcomeScreen(),
+      onEditCharacter: () => showCharacterCreator()
+    }) || null;
     return;
   }
 
   activeWorldCleanup = startAeroMainWorld(mode);
 }
 
-// ==========================================
-// MUNDO PRINCIPAL FRUTIGER AERO (RELAX / ORBES / BANDERAS)
-// ==========================================
 function startAeroMainWorld(mode) {
   uiLayer.style.display = 'none';
   audioEngine.startMusic(mode);
@@ -1977,9 +2221,7 @@ function startAeroMainWorld(mode) {
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 
-  const hemiLight = new THREE.HemisphereLight(0xffffff, 0x0077b6, 1.05);
-  scene.add(hemiLight);
-
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x0077b6, 1.05));
   const dirLight = new THREE.DirectionalLight(0xffffff, 1.45);
   dirLight.position.set(35, 65, 30);
   dirLight.castShadow = true;
@@ -2023,15 +2265,13 @@ function startAeroMainWorld(mode) {
     player.userData.rig.equippedBazooka.visible = true;
   }
 
-  // ==========================================
-  // MICRÓFONO Y ONDAS DE VOZ (LOCAL + REMOTO)
-  // ==========================================
   let micEnabled = false;
+  let selfMonitor = Boolean(playerConfig.selfMonitorVoice);
   let isLocalSpeaking = false;
-  let micStream = null;
-  let micAudioCtx = null;
-  let micAnalyser = null;
+  let voiceCtrl = null;
   let micMeterTimer = null;
+  let playersPanelOpen = false;
+  const remotePlayers = new Map();
 
   function stopMicrophone() {
     micEnabled = false;
@@ -2041,15 +2281,11 @@ function startAeroMainWorld(mode) {
       clearInterval(micMeterTimer);
       micMeterTimer = null;
     }
-    if (micStream) {
-      micStream.getTracks().forEach((t) => t.stop());
-      micStream = null;
+    if (voiceCtrl) {
+      voiceCtrl.stop();
+      voiceCtrl = null;
     }
-    if (micAudioCtx) {
-      micAudioCtx.close().catch(() => {});
-      micAudioCtx = null;
-      micAnalyser = null;
-    }
+    mpManager?.setLocalVoiceStream(null);
   }
 
   async function toggleMicrophone() {
@@ -2062,25 +2298,18 @@ function startAeroMainWorld(mode) {
     }
 
     try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        appendChat('Micrófono', 'Tu navegador no soporta captura de micrófono.', true);
-        return;
-      }
-      micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      micAudioCtx = new AudioCtx();
-      const source = micAudioCtx.createMediaStreamSource(micStream);
-      micAnalyser = micAudioCtx.createAnalyser();
-      micAnalyser.fftSize = 256;
-      source.connect(micAnalyser);
+      const ctx = audioEngine.ensureContext();
+      voiceCtrl = new SqueakyEchoVoiceController(ctx);
+      const { processedStream, analyser } = await voiceCtrl.start(selfMonitor);
+      mpManager?.setLocalVoiceStream(processedStream);
 
       micEnabled = true;
-      const dataArr = new Uint8Array(micAnalyser.frequencyBinCount);
+      const dataArr = new Uint8Array(analyser.frequencyBinCount);
       let lastSpeakBroadcast = 0;
 
       micMeterTimer = setInterval(() => {
-        if (!micEnabled || !micAnalyser) return;
-        micAnalyser.getByteFrequencyData(dataArr);
+        if (!micEnabled || !analyser) return;
+        analyser.getByteFrequencyData(dataArr);
         let sum = 0;
         for (let i = 0; i < dataArr.length; i++) sum += dataArr[i];
         const avg = sum / dataArr.length;
@@ -2099,11 +2328,22 @@ function startAeroMainWorld(mode) {
         }
       }, 80);
 
-      appendChat('Micrófono', '&#127908; Micrófono activado. Habla para mostrar ondas sobre tu burbuja.', true);
+      appendChat('Micrófono', '&#127908; Micrófono con <strong>voz chillona + eco</strong> activado.', true, false);
       updateHud();
     } catch {
-      appendChat('Micrófono', 'No se pudo acceder al micrófono (revisa permisos del navegador).', true);
+      appendChat('Micrófono', 'No se pudo acceder al micrófono (revisa permisos).', true, false);
     }
+  }
+
+  function toggleSelfMonitor() {
+    audioEngine.playUiClick();
+    selfMonitor = !selfMonitor;
+    playerConfig.selfMonitorVoice = selfMonitor;
+    savePlayerProfile(playerConfig);
+    if (voiceCtrl) {
+      voiceCtrl.setSelfMonitor(selfMonitor);
+    }
+    updateHud();
   }
 
   function updateMicButtonVisual() {
@@ -2112,15 +2352,70 @@ function startAeroMainWorld(mode) {
     micBtn.classList.toggle('active', micEnabled);
     micBtn.classList.toggle('speaking', isLocalSpeaking);
     micBtn.innerHTML = isLocalSpeaking
-      ? '&#127908; Ondas'
+      ? '&#127908; Eco'
       : micEnabled
       ? '&#127908; ON'
       : '&#127908; Mic';
   }
 
-  // ==========================================
-  // CHAT CON CONTADOR EN BURBUJA (1, 2, 3...)
-  // ==========================================
+  function renderPlayersPanel() {
+    if (!playersPanelOpen) {
+      playersPanel.style.display = 'none';
+      return;
+    }
+    playersPanel.style.display = 'flex';
+    const entries = Array.from(remotePlayers.entries());
+    const srv = AERO_SERVERS.find((s) => s.id === playerConfig.selectedServerId);
+
+    playersPanel.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; font-weight:800; border-bottom:1px solid #90e0ef; padding-bottom:5px;">
+        <span>Jugadores (${mpManager.getPlayerCount()}/${srv?.maxPlayers || 16})</span>
+        <button id="btn-close-players" class="hud-icon-btn" style="padding:2px 6px; min-height:22px;">&#10005;</button>
+      </div>
+      <div style="font-size:11px; color:#00509d;">
+        Tú: <strong>${playerConfig.username}</strong> ${selfMonitor ? '(Escuchándote)' : ''}
+      </div>
+      ${
+        entries.length === 0
+          ? `<div style="font-size:11.5px; color:#00509d; padding:4px 0;">No hay otros jugadores conectados aún.</div>`
+          : entries
+              .map(([peerId, rp]) => {
+                const muted = mpManager.isPeerMuted(peerId);
+                const isSolo = mpManager.soloPeerId === peerId;
+                return `
+                  <div class="player-voice-row">
+                    <span style="font-weight:700; overflow:hidden; text-overflow:ellipsis;">${rp.username || 'Amigo'}</span>
+                    <div style="display:flex; gap:4px;">
+                      <button class="hud-icon-btn ${isSolo ? 'active' : ''}" data-solo="${peerId}" style="padding:2px 6px; min-height:24px;" title="Solo escuchar a este jugador">Solo</button>
+                      <button class="hud-icon-btn ${muted ? 'active' : ''}" data-mute="${peerId}" style="padding:2px 6px; min-height:24px;" title="Mutear/Desmutear">${muted ? 'Mut' : 'Voz'}</button>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')
+      }
+    `;
+
+    document.getElementById('btn-close-players')?.addEventListener('click', () => {
+      playersPanelOpen = false;
+      renderPlayersPanel();
+    });
+
+    playersPanel.querySelectorAll('[data-mute]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        mpManager.togglePeerMute(btn.dataset.mute);
+        renderPlayersPanel();
+      });
+    });
+
+    playersPanel.querySelectorAll('[data-solo]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        mpManager.setSoloPeer(btn.dataset.solo);
+        renderPlayersPanel();
+      });
+    });
+  }
+
   const chatMessagesEl = document.getElementById('chat-messages');
   const chatForm = document.getElementById('chat-form');
   const chatInput = document.getElementById('chat-input');
@@ -2166,13 +2461,9 @@ function startAeroMainWorld(mode) {
   function onChatToggle() {
     audioEngine.playUiClick();
     const isExpanded = chatBox.classList.toggle('expanded');
-    if (isExpanded) {
-      unreadCount = 0;
-    }
+    if (isExpanded) unreadCount = 0;
     renderUnreadBadge();
-    if (chatToggleIcon) {
-      chatToggleIcon.innerHTML = isExpanded ? '&#10005;' : '&#128172;';
-    }
+    if (chatToggleIcon) chatToggleIcon.innerHTML = isExpanded ? '&#10005;' : '&#128172;';
   }
 
   function onChatSubmit(e) {
@@ -2182,16 +2473,13 @@ function startAeroMainWorld(mode) {
     chatInput.blur();
     if (!txt) return;
     audioEngine.playChatPop();
-    appendChat(playerConfig.username, txt, false, true);
+    appendChat(playerConfig.username, txt, false, false);
     mpManager.broadcast('chat', { username: playerConfig.username, text: txt });
   }
 
   chatToggleHeader.addEventListener('click', onChatToggle);
   chatForm.addEventListener('submit', onChatSubmit);
 
-  // ==========================================
-  // EMOTES SINCRONIZADOS (INCLUYE AMOR Y VÓMITO)
-  // ==========================================
   const emotes = [
     { id: 'wave', label: '&#128075; Saludar' },
     { id: 'confused', label: '&#129300; Dudar' },
@@ -2205,16 +2493,12 @@ function startAeroMainWorld(mode) {
   let activeEmote = null;
   let emoteElapsed = 0;
 
-  function startLocalEmote(emoteId) {
+  function triggerEmote(emoteId) {
+    if (isPaused) return;
     activeEmote = emoteId;
     emoteElapsed = 0;
     audioEngine.playEmote(emoteId);
-  }
-
-  function triggerEmote(emoteId) {
-    if (isPaused) return;
-    startLocalEmote(emoteId);
-    appendChat('Emote', `&#10024; <strong>${playerConfig.username}</strong> usó <em>${emoteId}</em>`, true, true);
+    appendChat('Emote', `&#10024; <strong>${playerConfig.username}</strong> usó <em>${emoteId}</em>`, true, false);
     mpManager.broadcast('emote', { username: playerConfig.username, emote: emoteId });
   }
 
@@ -2248,14 +2532,14 @@ function startAeroMainWorld(mode) {
     mpManager.broadcast('fire', { x: rocket.position.x, y: rocket.position.y, z: rocket.position.z });
   }
 
-  // ==========================================
-  // MULTIJUGADOR
-  // ==========================================
-  const remotePlayers = new Map();
   const mpManager = new AeroMultiplayerManager({
     onStatus: (msg) => {
       appendChat('Sala', msg, true, false);
       updateHud();
+    },
+    onRosterChange: () => {
+      updateHud();
+      renderPlayersPanel();
     },
     onRemoteState: (senderId, data) => {
       let rp = remotePlayers.get(senderId);
@@ -2277,6 +2561,7 @@ function startAeroMainWorld(mode) {
 
         scene.add(mesh);
         rp = {
+          username: data.username || 'Amigo',
           mesh,
           voiceSprite: vSprite,
           targetPos: new THREE.Vector3(data.x, data.y, data.z),
@@ -2286,7 +2571,9 @@ function startAeroMainWorld(mode) {
           speakingTimer: 0
         };
         remotePlayers.set(senderId, rp);
+        renderPlayersPanel();
       }
+      if (data.username) rp.username = data.username;
       rp.targetPos.set(data.x, data.y, data.z);
       rp.targetRotY = data.rotY || 0;
     },
@@ -2300,7 +2587,7 @@ function startAeroMainWorld(mode) {
         rp.activeEmote = data.emote;
         rp.emoteElapsed = 0;
         audioEngine.playEmote(data.emote);
-        appendChat('Emote', `&#10024; <strong>${data.username || 'Amigo'}</strong> usó <em>${data.emote}</em>`, true, true);
+        appendChat('Emote', `&#10024; <strong>${data.username || rp.username}</strong> usó <em>${data.emote}</em>`, true, true);
       }
     },
     onRemoteVoice: (senderId, data) => {
@@ -2319,15 +2606,16 @@ function startAeroMainWorld(mode) {
       if (rp) {
         scene.remove(rp.mesh);
         remotePlayers.delete(senderId);
+        renderPlayersPanel();
       }
     }
   });
 
   if (playerConfig.joinRoomCode) {
-    mpManager.joinRoom(playerConfig.joinRoomCode);
+    mpManager.joinRoom(playerConfig.joinRoomCode, playerConfig.selectedServerId);
     playerConfig.joinRoomCode = '';
   } else {
-    mpManager.createRoom();
+    mpManager.createRoom('', playerConfig.selectedServerId);
   }
 
   const netInterval = setInterval(() => {
@@ -2346,12 +2634,12 @@ function startAeroMainWorld(mode) {
   }, 60);
 
   function updateHud() {
-    let modeStat = `<span style="color:#0077b6; font-weight:700;">Modo Relax</span>`;
-    if (mode === 'coleccion') {
-      modeStat = `<strong>Orbes:</strong> ${orbsCollected}/${worldData.orbs.length}`;
-    } else if (mode === 'velocidad') {
-      modeStat = `<strong>Banderas:</strong> ${flagsCaptured}/${worldData.flags.length}`;
-    }
+    let modeStat = `<span style="color:#0077b6; font-weight:700;">Relax</span>`;
+    if (mode === 'coleccion') modeStat = `<strong>Orbes:</strong> ${orbsCollected}/${worldData.orbs.length}`;
+    else if (mode === 'velocidad') modeStat = `<strong>Banderas:</strong> ${flagsCaptured}/${worldData.flags.length}`;
+
+    const srv = AERO_SERVERS.find((s) => s.id === playerConfig.selectedServerId);
+    const popTxt = `${mpManager.getPlayerCount()}/${srv?.maxPlayers || 16}`;
 
     gameHud.style.display = 'flex';
     gameHud.innerHTML = `
@@ -2359,8 +2647,10 @@ function startAeroMainWorld(mode) {
       <span>|</span>
       ${modeStat}
       <span>|</span>
-      <span id="hud-room-badge" style="background:#caf0f8; padding:2px 7px; border-radius:6px; font-weight:800; cursor:pointer;">Sala: ${mpManager.roomCode || '...'}</span>
-      <button id="btn-hud-mic" class="hud-icon-btn ${micEnabled ? 'active' : ''} ${isLocalSpeaking ? 'speaking' : ''}">${isLocalSpeaking ? '&#127908; Ondas' : micEnabled ? '&#127908; ON' : '&#127908; Mic'}</button>
+      <span id="hud-room-badge" style="background:#caf0f8; padding:2px 7px; border-radius:6px; font-weight:800; cursor:pointer;">${mpManager.roomCode || '...'} (${popTxt})</span>
+      <button id="btn-hud-players" class="hud-icon-btn ${playersPanelOpen ? 'active' : ''}">&#128101; Jugadores</button>
+      <button id="btn-hud-mic" class="hud-icon-btn ${micEnabled ? 'active' : ''} ${isLocalSpeaking ? 'speaking' : ''}">${isLocalSpeaking ? '&#127908; Eco' : micEnabled ? '&#127908; ON' : '&#127908; Mic'}</button>
+      <button id="btn-hud-monitor" class="hud-icon-btn ${selfMonitor ? 'active' : ''}" title="Escucharte a ti mismo">${selfMonitor ? '&#127911; Escúchate' : '&#127911; Off'}</button>
       <button id="btn-hud-metro" class="hud-icon-btn">&#128646; Metro</button>
       <button id="btn-hud-mute" class="hud-icon-btn">${audioEngine.muted ? '&#128263;' : '&#128266;'}</button>
       <button id="btn-hud-pause" class="aero-btn" style="padding:4px 10px; min-height:30px; font-size:11.5px;">&#10074;&#10074;</button>
@@ -2372,24 +2662,24 @@ function startAeroMainWorld(mode) {
         appendChat('Sala', `&#128203; Código <strong>${mpManager.roomCode}</strong> copiado.`, true, false);
       }
     });
-
+    document.getElementById('btn-hud-players')?.addEventListener('click', () => {
+      playersPanelOpen = !playersPanelOpen;
+      renderPlayersPanel();
+      updateHud();
+    });
     document.getElementById('btn-hud-mic')?.addEventListener('click', toggleMicrophone);
-
+    document.getElementById('btn-hud-monitor')?.addEventListener('click', toggleSelfMonitor);
     document.getElementById('btn-hud-metro')?.addEventListener('click', () => {
       audioEngine.playUiClick();
       playerConfig.answers = { ...(playerConfig.answers || {}), q2: 'metro' };
       savePlayerProfile(playerConfig);
       launchSelectedWorld();
     });
-
     document.getElementById('btn-hud-mute')?.addEventListener('click', () => {
       audioEngine.toggleMute();
       updateHud();
     });
-
-    document.getElementById('btn-hud-pause')?.addEventListener('click', () => {
-      setWorldPaused(!isPaused);
-    });
+    document.getElementById('btn-hud-pause')?.addEventListener('click', () => setWorldPaused(!isPaused));
   }
   updateHud();
 
@@ -2398,13 +2688,11 @@ function startAeroMainWorld(mode) {
     controls.enabled = !isPaused;
     if (isPaused) {
       mobileControls.style.display = 'none';
+      playersPanel.style.display = 'none';
       uiLayer.style.display = 'flex';
       uiLayer.innerHTML = `
         <div class="aero-window" style="max-width:420px;">
-          <div class="aero-titlebar">
-            <span>${EYES_ICON_HTML}Pausa — Frutiger Aero 3D</span>
-            <span>Sala: ${mpManager.roomCode || '-'}</span>
-          </div>
+          <div class="aero-titlebar"><span>${EYES_ICON_HTML}Pausa — Frutiger Aero 3D</span><span>Sala: ${mpManager.roomCode || '-'}</span></div>
           <div class="aero-content" style="text-align:center;">
             <h2>Juego en Pausa</h2>
             <div style="display:flex; flex-direction:column; gap:9px; margin-top:14px;">
@@ -2436,11 +2724,11 @@ function startAeroMainWorld(mode) {
       });
     } else {
       uiLayer.style.display = 'none';
+      if (playersPanelOpen) renderPlayersPanel();
       if (isTouchDevice()) mobileControls.style.display = 'block';
     }
   }
 
-  // Controles teclado y táctiles
   const keys = { forward: false, backward: false, left: false, right: false };
   let isDashing = false;
   let dashCooldown = 0;
@@ -2504,9 +2792,7 @@ function startAeroMainWorld(mode) {
     isDashing = true;
     dashCooldown = 1.1;
     audioEngine.playDash();
-    setTimeout(() => {
-      isDashing = false;
-    }, 220);
+    setTimeout(() => { isDashing = false; }, 220);
   }
 
   mobileDashBtn.onclick = triggerDash;
@@ -2567,6 +2853,7 @@ function startAeroMainWorld(mode) {
     joyZone.removeEventListener('touchend', onJoyEnd);
     gameHud.style.display = 'none';
     emoteBar.style.display = 'none';
+    playersPanel.style.display = 'none';
     chatBox.style.display = 'none';
     chatBox.classList.remove('expanded');
     unreadCount = 0;
@@ -2657,9 +2944,7 @@ function startAeroMainWorld(mode) {
       worldData.bubbles.forEach((b) => {
         b.mesh.position.y += b.speed * 18 * dt;
         b.mesh.position.x += Math.sin(elapsed * 1.5 + b.offset) * 0.015;
-        if (b.mesh.position.y > b.maxH) {
-          b.mesh.position.y = 0.5;
-        }
+        if (b.mesh.position.y > b.maxH) b.mesh.position.y = 0.5;
       });
 
       worldData.clouds.forEach((c) => {
@@ -2681,9 +2966,7 @@ function startAeroMainWorld(mode) {
       });
 
       worldData.flags.forEach((fl) => {
-        if (fl.cloth) {
-          fl.cloth.rotation.y = Math.sin(elapsed * 6) * 0.25;
-        }
+        if (fl.cloth) fl.cloth.rotation.y = Math.sin(elapsed * 6) * 0.25;
         if (!fl.captured && Math.hypot(player.position.x - fl.x, player.position.z - fl.z) < 6.2) {
           fl.captured = true;
           flagsCaptured++;
@@ -2707,20 +2990,15 @@ function startAeroMainWorld(mode) {
       remotePlayers.forEach((rp) => {
         rp.mesh.position.lerp(rp.targetPos, 0.22);
         rp.mesh.rotation.y = rp.targetRotY;
-
         if (rp.speakingTimer > 0) {
           rp.speakingTimer -= dt;
-          if (rp.speakingTimer <= 0 && rp.voiceSprite) {
-            rp.voiceSprite.visible = false;
-          }
+          if (rp.speakingTimer <= 0 && rp.voiceSprite) rp.voiceSprite.visible = false;
         }
-
         const rRig = rp.mesh.userData?.rig;
         if (rRig) {
           if (rp.activeEmote) {
             rp.emoteElapsed += dt;
-            const rRatio = Math.min(1, rp.emoteElapsed / EMOTE_DURATION);
-            applyEmoteAnimationToRig(rRig, rp.activeEmote, rRatio, elapsed);
+            applyEmoteAnimationToRig(rRig, rp.activeEmote, Math.min(1, rp.emoteElapsed / EMOTE_DURATION), elapsed);
             if (rp.emoteElapsed >= EMOTE_DURATION) {
               rp.activeEmote = null;
               rp.emoteElapsed = 0;
@@ -2744,7 +3022,6 @@ function startAeroMainWorld(mode) {
   return cleanup;
 }
 
-// ==========================================
-// ARRANQUE INICIAL
-// ==========================================
-showWelcomeScreen();
+showInitialLoadingScreen(() => {
+  showWelcomeScreen();
+});

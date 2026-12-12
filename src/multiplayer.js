@@ -12,28 +12,48 @@ function generateRoomCode() {
 }
 
 export class AeroMultiplayerManager {
-  constructor(callbacks) {
+  constructor(callbacks = {}) {
     this.callbacks = callbacks;
     this.peer = null;
     this.isHost = false;
     this.roomCode = '';
+    this.serverId = '';
     this.connections = new Map();
     this.mediaCalls = new Map();
+    this.audioElements = new Map();
+    this.mutedPeers = new Set();
+    this.soloPeerId = null;
     this.localStream = null;
     this.lastLocalPayload = null;
   }
 
-  createRoom() {
+  getPlayerCount() {
+    if (!this.peer) return 0;
+    return this.connections.size + 1;
+  }
+
+  getPeerIds() {
+    return Array.from(this.connections.keys());
+  }
+
+  createRoom(customCode = '', serverId = '') {
     this.destroy();
     this.isHost = true;
-    this.roomCode = generateRoomCode();
+    this.serverId = serverId || '';
+    const cleaned = String(customCode || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+    this.roomCode = cleaned || generateRoomCode();
     const hostPeerId = ROOM_PREFIX + this.roomCode;
 
     this.callbacks.onStatus?.(`Creando sala ${this.roomCode}...`);
     this.peer = new Peer(hostPeerId);
 
     this.peer.on('open', () => {
-      this.callbacks.onStatus?.(`Sala activa: ${this.roomCode} (Comparte este código)`);
+      const count = this.getPlayerCount();
+      this.callbacks.onStatus?.(`Sala activa: ${this.roomCode} (${count} jugadores)`);
+      this.callbacks.onRoomReady?.(this.roomCode, count, this.serverId);
     });
 
     this.peer.on('connection', (conn) => {
@@ -46,8 +66,8 @@ export class AeroMultiplayerManager {
     });
 
     this.peer.on('error', (err) => {
-      if (err.type === 'unavailable-id') {
-        this.createRoom();
+      if (err.type === 'unavailable-id' && !cleaned) {
+        this.createRoom('', this.serverId);
       } else {
         this.callbacks.onStatus?.(`Error de red: ${err.type}`);
       }
@@ -56,12 +76,16 @@ export class AeroMultiplayerManager {
     return this.roomCode;
   }
 
-  joinRoom(rawCode) {
-    const cleanCode = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  joinRoom(rawCode, serverId = '') {
+    const cleanCode = String(rawCode || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
     if (!cleanCode) return;
 
     this.destroy();
     this.isHost = false;
+    this.serverId = serverId || '';
     this.roomCode = cleanCode;
     const hostPeerId = ROOM_PREFIX + cleanCode;
 
@@ -88,10 +112,41 @@ export class AeroMultiplayerManager {
     });
   }
 
+  applyAudioFiltersToPeers() {
+    this.audioElements.forEach((el, peerId) => {
+      const isMuted = this.mutedPeers.has(peerId);
+      const isNotSolo = this.soloPeerId !== null && this.soloPeerId !== peerId;
+      el.muted = isMuted || isNotSolo;
+    });
+  }
+
+  setPeerMuted(peerId, muted) {
+    if (muted) this.mutedPeers.add(peerId);
+    else this.mutedPeers.delete(peerId);
+    this.applyAudioFiltersToPeers();
+    this.callbacks.onRosterChange?.(this.getPlayerCount(), this.getPeerIds());
+  }
+
+  togglePeerMute(peerId) {
+    this.setPeerMuted(peerId, !this.mutedPeers.has(peerId));
+  }
+
+  isPeerMuted(peerId) {
+    return this.mutedPeers.has(peerId);
+  }
+
+  setSoloPeer(peerIdOrNull) {
+    this.soloPeerId = this.soloPeerId === peerIdOrNull ? null : peerIdOrNull;
+    this.applyAudioFiltersToPeers();
+    this.callbacks.onRosterChange?.(this.getPlayerCount(), this.getPeerIds());
+  }
+
   setupDataConnection(conn) {
     conn.on('open', () => {
       this.connections.set(conn.peer, conn);
-      this.callbacks.onStatus?.(`Conectado (${this.connections.size + 1} jugadores en sala ${this.roomCode})`);
+      const count = this.getPlayerCount();
+      this.callbacks.onStatus?.(`Conectado (${count} jugadores en sala ${this.roomCode})`);
+      this.callbacks.onRosterChange?.(count, this.getPeerIds());
 
       if (this.isHost) {
         this.callbacks.onPeerConnected?.(conn);
@@ -108,6 +163,7 @@ export class AeroMultiplayerManager {
 
     conn.on('data', (packet) => {
       if (!packet || !packet.type) return;
+      const originId = packet.senderId || conn.peer;
 
       if (this.isHost) {
         this.connections.forEach((otherConn, peerId) => {
@@ -117,41 +173,63 @@ export class AeroMultiplayerManager {
         });
       }
 
-      if (packet.type === 'state') {
-        this.callbacks.onRemoteState?.(packet.senderId, packet.data);
-      } else if (packet.type === 'chat') {
-        this.callbacks.onRemoteChat?.(packet.senderId, packet.data);
-      } else if (packet.type === 'fire') {
-        this.callbacks.onRemoteFire?.(packet.senderId, packet.data);
-      } else if (packet.type === 'explosion') {
-        this.callbacks.onRemoteExplosion?.(packet.senderId, packet.data);
-      } else if (packet.type === 'emote') {
-        this.callbacks.onRemoteEmote?.(packet.senderId, packet.data);
-      } else if (packet.type === 'hostSync') {
-        this.callbacks.onHostSync?.(packet.data);
+      switch (packet.type) {
+        case 'state':
+          this.callbacks.onRemoteState?.(originId, packet.data);
+          break;
+        case 'chat':
+          this.callbacks.onRemoteChat?.(originId, packet.data);
+          break;
+        case 'fire':
+          this.callbacks.onRemoteFire?.(originId, packet.data);
+          break;
+        case 'explosion':
+          this.callbacks.onRemoteExplosion?.(originId, packet.data);
+          break;
+        case 'emote':
+          this.callbacks.onRemoteEmote?.(originId, packet.data);
+          break;
+        case 'voice':
+          this.callbacks.onRemoteVoice?.(originId, packet.data);
+          break;
+        case 'hostSync':
+          this.callbacks.onHostSync?.(packet.data);
+          break;
+        default:
+          break;
       }
     });
 
     conn.on('close', () => {
       this.connections.delete(conn.peer);
+      if (this.soloPeerId === conn.peer) this.soloPeerId = null;
       this.callbacks.onRemoteLeave?.(conn.peer);
-      this.callbacks.onStatus?.(`Sala ${this.roomCode} (${this.connections.size + 1} jugadores)`);
+      const count = this.getPlayerCount();
+      this.callbacks.onStatus?.(`Sala ${this.roomCode} (${count} jugadores)`);
+      this.callbacks.onRosterChange?.(count, this.getPeerIds());
     });
   }
 
   setupMediaCall(call) {
     this.mediaCalls.set(call.peer, call);
     call.on('stream', (remoteStream) => {
-      const audioEl = document.createElement('audio');
+      let audioEl = this.audioElements.get(call.peer);
+      if (!audioEl) {
+        audioEl = document.createElement('audio');
+        audioEl.autoplay = true;
+        audioEl.playsInline = true;
+        audioEl.dataset.peerAudio = call.peer;
+        document.body.appendChild(audioEl);
+        this.audioElements.set(call.peer, audioEl);
+      }
       audioEl.srcObject = remoteStream;
-      audioEl.autoplay = true;
-      audioEl.playsInline = true;
-      audioEl.dataset.peerAudio = call.peer;
-      document.body.appendChild(audioEl);
+      this.applyAudioFiltersToPeers();
     });
+
     call.on('close', () => {
-      const el = document.querySelector(`audio[data-peer-audio="${call.peer}"]`);
+      const el = this.audioElements.get(call.peer);
       if (el) el.remove();
+      this.audioElements.delete(call.peer);
       this.mediaCalls.delete(call.peer);
     });
   }
@@ -179,7 +257,11 @@ export class AeroMultiplayerManager {
     this.connections.clear();
     this.mediaCalls.forEach((call) => call.close());
     this.mediaCalls.clear();
+    this.audioElements.forEach((el) => el.remove());
+    this.audioElements.clear();
     document.querySelectorAll('audio[data-peer-audio]').forEach((el) => el.remove());
+    this.mutedPeers.clear();
+    this.soloPeerId = null;
     if (this.peer) {
       this.peer.destroy();
       this.peer = null;
