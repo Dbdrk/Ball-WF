@@ -1,5 +1,6 @@
 import './style.css';
 import './main2.js';
+import './main3.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -42,6 +43,15 @@ export const AERO_SERVERS = [
     mode: 'metro',
     maxPlayers: 8,
     tag: 'Terror · Metro'
+  },
+  {
+    id: 'srv-village-5',
+    name: 'Village Lowpoly #5',
+    roomCode: 'VILL5',
+    biome: 'village',
+    mode: 'relax',
+    maxPlayers: 16,
+    tag: 'Relax · Village'
   }
 ];
 
@@ -589,6 +599,7 @@ const MAP_LIMITS = {
   acuario: 135,
   cielo: 265,
   ciudad: 135,
+  village: 150,
   chrome: 95,
   ctf: 112
 };
@@ -600,12 +611,23 @@ const defaultState = {
   outfit: 'none',
   accessory: 'none',
   username: 'Explorador_Aero',
-  answers: { q1: 'acuario', q2: 'relax', q3: 'no' },
+  answers: { q1: 'acuario', q2: 'relax', q3: 'public' },
   selectedServerId: 'srv-acuario-1',
+  joinRoomCode: 'AERO1',
+  customRoomCode: '',
   selfMonitorVoice: false,
   chromeTime: 'day',
   position: { x: 0, y: 1.2, z: 0 }
 };
+
+function generateRoomCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 5; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return code;
+}
 
 function getSavedProfiles() {
   try {
@@ -619,7 +641,6 @@ function getSavedProfiles() {
 function savePlayerProfile(config) {
   const profiles = getSavedProfiles();
   const cleanConfig = { ...config };
-  delete cleanConfig.joinRoomCode;
   profiles[config.username] = {
     ...cleanConfig,
     lastPlayed: new Date().toLocaleDateString()
@@ -808,6 +829,96 @@ function createHeartGeometry() {
     bevelSize: 0.02,
     bevelSegments: 3
   });
+}
+
+function buildBowAccessory() {
+  const bow = new THREE.Group();
+  const ribbonMat = new THREE.MeshPhysicalMaterial({
+    color: 0xff4d94,
+    roughness: 0.22,
+    metalness: 0.05,
+    clearcoat: 0.85
+  });
+
+  const leftLoop = new THREE.Mesh(new THREE.SphereGeometry(0.18, 16, 16), ribbonMat);
+  leftLoop.scale.set(1.25, 0.85, 0.55);
+  leftLoop.position.set(-0.2, 0.02, 0);
+  leftLoop.rotation.z = 0.22;
+
+  const rightLoop = new THREE.Mesh(new THREE.SphereGeometry(0.18, 16, 16), ribbonMat);
+  rightLoop.scale.set(1.25, 0.85, 0.55);
+  rightLoop.position.set(0.2, 0.02, 0);
+  rightLoop.rotation.z = -0.22;
+
+  const knot = new THREE.Mesh(new THREE.SphereGeometry(0.1, 14, 14), ribbonMat);
+  knot.scale.set(1.0, 1.1, 0.9);
+  knot.position.set(0, 0.02, 0.03);
+
+  const tailGeo = new THREE.BoxGeometry(0.1, 0.32, 0.03);
+  const leftTail = new THREE.Mesh(tailGeo, ribbonMat);
+  leftTail.position.set(-0.11, -0.14, -0.02);
+  leftTail.rotation.z = 0.28;
+
+  const rightTail = new THREE.Mesh(tailGeo, ribbonMat);
+  rightTail.position.set(0.11, -0.14, -0.02);
+  rightTail.rotation.z = -0.28;
+
+  bow.add(leftLoop, rightLoop, knot, leftTail, rightTail);
+  bow.position.set(0, 1.12, 0.12);
+  return bow;
+}
+
+function buildSunglassesAccessory() {
+  const glasses = new THREE.Group();
+  const frameMat = new THREE.MeshStandardMaterial({
+    color: 0x111622,
+    metalness: 0.78,
+    roughness: 0.22
+  });
+  const lensMat = new THREE.MeshPhysicalMaterial({
+    color: 0x090d16,
+    metalness: 0.35,
+    roughness: 0.06,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04
+  });
+  const shineMat = new THREE.MeshBasicMaterial({
+    color: 0x90e0ef,
+    transparent: true,
+    opacity: 0.45
+  });
+
+  const lensGeo = new THREE.BoxGeometry(0.34, 0.22, 0.06);
+  const leftLens = new THREE.Mesh(lensGeo, lensMat);
+  leftLens.position.set(-0.27, 0, 0);
+
+  const rightLens = new THREE.Mesh(lensGeo, lensMat);
+  rightLens.position.set(0.27, 0, 0);
+
+  const leftShine = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.05), shineMat);
+  leftShine.position.set(-0.27, 0.04, 0.035);
+  leftShine.rotation.z = -0.25;
+
+  const rightShine = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.05), shineMat);
+  rightShine.position.set(0.27, 0.04, 0.035);
+  rightShine.rotation.z = -0.25;
+
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.065, 0.06), frameMat);
+  bridge.position.set(0, 0.03, 0);
+
+  const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.05, 0.06), frameMat);
+  topBar.position.set(0, 0.11, 0);
+
+  const armGeo = new THREE.BoxGeometry(0.05, 0.05, 0.92);
+  const leftArm = new THREE.Mesh(armGeo, frameMat);
+  leftArm.position.set(-0.45, 0.02, -0.44);
+
+  const rightArm = new THREE.Mesh(armGeo, frameMat);
+  rightArm.position.set(0.45, 0.02, -0.44);
+
+  glasses.add(leftLens, rightLens, leftShine, rightShine, bridge, topBar, leftArm, rightArm);
+  glasses.position.set(0, 0.18, 0.96);
+  return glasses;
 }
 
 function buildCharacterMesh(config) {
@@ -1009,6 +1120,18 @@ function buildCharacterMesh(config) {
     crown.position.y = 1.2;
     crown.castShadow = true;
     visualGroup.add(crown);
+  } else if (config.accessory === 'bow') {
+    const bow = buildBowAccessory();
+    bow.traverse((child) => {
+      if (child.isMesh) child.castShadow = true;
+    });
+    visualGroup.add(bow);
+  } else if (config.accessory === 'sunglasses') {
+    const glasses = buildSunglassesAccessory();
+    glasses.traverse((child) => {
+      if (child.isMesh) child.castShadow = true;
+    });
+    visualGroup.add(glasses);
   }
 
   root.userData.rig = {
@@ -1235,7 +1358,7 @@ function getRiverDistance(mapType, x, z) {
 }
 
 function getTerrainHeight(mapType, x, z) {
-  if (mapType === 'chrome') return 0;
+  if (mapType === 'chrome' || mapType === 'village') return 0;
   if (mapType === 'ctf') {
     if (Math.hypot(x + 55, z + 45) < 11 || Math.hypot(x - 58, z + 42) < 11 || Math.hypot(x, z - 68) < 11) {
       return 0.65;
@@ -1588,6 +1711,17 @@ function buildWorldByMode(scene, config) {
       scene.add(cloud);
       worldData.clouds.push(cloud);
     }
+  } else if (selectedBiome === 'village') {
+    scene.background = new THREE.Color(0x64b5f6);
+    scene.fog = new THREE.FogExp2(0xcaf0f8, 0.0055);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(360, 360),
+      new THREE.MeshStandardMaterial({ color: 0x74c69d, roughness: 0.55 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
   } else {
     scene.background = new THREE.Color(0x00b4d8);
     scene.fog = new THREE.FogExp2(0xcaf0f8, 0.007);
@@ -1696,6 +1830,7 @@ function showInitialLoadingScreen(onComplete) {
 }
 
 let activeWorldCleanup = null;
+let activeRoomLiveInfo = null;
 
 function stopPreviewLoop() {
   if (previewAnimId) {
@@ -1745,6 +1880,7 @@ function showWelcomeScreen() {
           <div style="display:flex; flex-direction:column; gap:10px; margin-top:16px;">
             <button id="btn-continue-saved" class="aero-btn">&#9654; Continuar con ${playerConfig.username}</button>
             <button id="btn-open-servers" class="aero-btn secondary">&#128421; Lista de Servidores y Salas</button>
+            <button id="btn-quick-village" class="aero-btn secondary">&#127960; Entrar Directo a Village</button>
             <button id="btn-quick-metro" class="aero-btn secondary">&#128646; Entrar Directo a Supervivencia Metro</button>
             <button id="btn-edit-saved" class="aero-btn secondary">&#9998; Editar Personaje</button>
             <button id="btn-new-profile" class="aero-btn secondary">+ Nuevo Perfil</button>
@@ -1755,6 +1891,11 @@ function showWelcomeScreen() {
 
     document.getElementById('btn-continue-saved').addEventListener('click', () => {
       audioEngine.playUiClick();
+      if (!playerConfig.selectedServerId) playerConfig.selectedServerId = 'srv-acuario-1';
+      if ((playerConfig.answers?.q3 || 'public') === 'public') {
+        const srv = AERO_SERVERS.find((s) => s.id === playerConfig.selectedServerId) || AERO_SERVERS[0];
+        playerConfig.joinRoomCode = srv.roomCode;
+      }
       savePlayerProfile(playerConfig);
       launchSelectedWorld();
     });
@@ -1764,9 +1905,18 @@ function showWelcomeScreen() {
       showQuestionnaireScreen(profileNames);
     });
 
+    document.getElementById('btn-quick-village').addEventListener('click', () => {
+      audioEngine.playUiClick();
+      playerConfig.answers = { ...(playerConfig.answers || {}), q1: 'village', q2: 'relax', q3: 'public' };
+      playerConfig.selectedServerId = 'srv-village-5';
+      playerConfig.joinRoomCode = 'VILL5';
+      savePlayerProfile(playerConfig);
+      launchSelectedWorld();
+    });
+
     document.getElementById('btn-quick-metro').addEventListener('click', () => {
       audioEngine.playUiClick();
-      playerConfig.answers = { ...(playerConfig.answers || {}), q2: 'metro' };
+      playerConfig.answers = { ...(playerConfig.answers || {}), q2: 'metro', q3: 'public' };
       playerConfig.selectedServerId = 'srv-metro-4';
       playerConfig.joinRoomCode = 'METR4';
       savePlayerProfile(playerConfig);
@@ -1798,8 +1948,18 @@ function showQuestionnaireScreen(existingNames = []) {
 
   const q1 = playerConfig.answers?.q1 || 'acuario';
   const q2 = playerConfig.answers?.q2 || 'relax';
-  const q3 = playerConfig.answers?.q3 || 'no';
+  const q3 = playerConfig.answers?.q3 === 'yes' ? 'join' : playerConfig.answers?.q3 || 'public';
   const selectedSrvId = playerConfig.selectedServerId || 'srv-acuario-1';
+  if (!playerConfig.customRoomCode) {
+    playerConfig.customRoomCode = generateRoomCode();
+  }
+
+  const getServerPopBadge = (srv) => {
+    if (activeRoomLiveInfo && activeRoomLiveInfo.roomCode === srv.roomCode) {
+      return `${activeRoomLiveInfo.count}/${srv.maxPlayers} jug.`;
+    }
+    return `Sala ${srv.roomCode}`;
+  };
 
   uiLayer.innerHTML = `
     <div class="aero-window" style="max-width: 620px;">
@@ -1809,7 +1969,7 @@ function showQuestionnaireScreen(existingNames = []) {
       </div>
       <div class="aero-content">
         <h2>Elige Servidor y Modo</h2>
-        <p>Selecciona un servidor activo, crea una sala nueva o entra con código.</p>
+        <p>Los servidores públicos entran directo sin código; crea una sala si quieres invitar con código.</p>
 
         <div class="question-card">
           <label for="input-username">Nombre de Explorador</label>
@@ -1822,20 +1982,19 @@ function showQuestionnaireScreen(existingNames = []) {
         </div>
 
         <div class="question-card">
-          <label>Servidores Disponibles</label>
+          <label>Servidores Públicos (Entrar directo sin código)</label>
           <div class="server-list-grid" id="server-list-grid">
             ${AERO_SERVERS.map((srv) => {
-              const isSel = srv.id === selectedSrvId;
-              const livePop = srv.roomCode === playerConfig.joinRoomCode ? 1 : 0;
+              const isSel = q3 === 'public' && srv.id === selectedSrvId;
               return `
                 <div class="server-card ${isSel ? 'selected' : ''}" data-srv-id="${srv.id}">
                   <div class="server-card-top">
                     <span>${srv.name}</span>
-                    <span class="server-pop-pill">${livePop}/${srv.maxPlayers} jug.</span>
+                    <span class="server-pop-pill">${getServerPopBadge(srv)}</span>
                   </div>
                   <div class="server-card-sub">
                     <span>${srv.tag}</span>
-                    <strong>Sala: ${srv.roomCode}</strong>
+                    <strong>Entrar directo</strong>
                   </div>
                 </div>
               `;
@@ -1849,6 +2008,7 @@ function showQuestionnaireScreen(existingNames = []) {
             <button type="button" class="option-btn ${q1 === 'acuario' ? 'selected' : ''}" data-val="acuario">&#128032; Acuario Cristal</button>
             <button type="button" class="option-btn ${q1 === 'cielo' ? 'selected' : ''}" data-val="cielo">&#9729; Cielo &amp; Colinas</button>
             <button type="button" class="option-btn ${q1 === 'ciudad' ? 'selected' : ''}" data-val="ciudad">&#127961; Ciudad Aero</button>
+            <button type="button" class="option-btn ${q1 === 'village' ? 'selected' : ''}" data-val="village">&#127960; Village</button>
           </div>
         </div>
 
@@ -1863,12 +2023,22 @@ function showQuestionnaireScreen(existingNames = []) {
         </div>
 
         <div class="question-card">
-          <label>3. Tipo de Entrada a Sala</label>
+          <label>3. Salas con Código (Solo para salas creadas)</label>
           <div class="aero-options" id="q3-options" style="margin-bottom:8px;">
-            <button type="button" class="option-btn ${q3 === 'no' ? 'selected' : ''}" data-val="no">Usar Servidor / Crear Sala</button>
-            <button type="button" class="option-btn ${q3 === 'yes' ? 'selected' : ''}" data-val="yes">Unirme por Código Manual</button>
+            <button type="button" class="option-btn ${q3 === 'public' ? 'selected' : ''}" data-val="public">Servidor Público (Sin código)</button>
+            <button type="button" class="option-btn ${q3 === 'create' ? 'selected' : ''}" data-val="create">Crear Sala Nueva (Genera código)</button>
+            <button type="button" class="option-btn ${q3 === 'join' ? 'selected' : ''}" data-val="join">Entrar a Sala Creada con Código</button>
           </div>
-          <input id="input-room-code" class="aero-input" style="margin:0; display:${q3 === 'yes' ? 'block' : 'none'}; text-transform:uppercase;" maxlength="6" placeholder="Código de sala (Ej. AERO1)" value="${playerConfig.joinRoomCode || ''}" />
+          <div id="room-code-box" style="display:${q3 === 'public' ? 'none' : 'block'};">
+            <input id="input-room-code" class="aero-input" style="margin:0; text-transform:uppercase;" maxlength="8" placeholder="Código de sala creada (Ej. A9K4P)" value="${q3 === 'create' ? playerConfig.customRoomCode : playerConfig.joinRoomCode || ''}" />
+            <div style="margin-top:6px; font-size:11.5px; color:#00509d;" id="room-code-helper">
+              ${
+                q3 === 'create'
+                  ? 'Comparte este código con otros jugadores para que se unan a tu sala creada.'
+                  : 'Escribe el código de una sala creada por otro jugador.'
+              }
+            </div>
+          </div>
         </div>
 
         <div style="display:flex; justify-content:space-between; gap:10px; margin-top:14px;">
@@ -1891,20 +2061,60 @@ function showQuestionnaireScreen(existingNames = []) {
     });
   };
 
+  const setRoomEntryMode = (modeVal) => {
+    playerConfig.answers.q3 = modeVal;
+    document.querySelectorAll('#q3-options .option-btn').forEach((b) => {
+      b.classList.toggle('selected', b.dataset.val === modeVal);
+    });
+
+    const boxEl = document.getElementById('room-code-box');
+    const inputEl = document.getElementById('input-room-code');
+    const helperEl = document.getElementById('room-code-helper');
+
+    if (modeVal === 'public') {
+      if (boxEl) boxEl.style.display = 'none';
+      const srv = AERO_SERVERS.find((s) => s.id === playerConfig.selectedServerId) || AERO_SERVERS[0];
+      playerConfig.joinRoomCode = srv.roomCode;
+      document.querySelectorAll('#server-list-grid .server-card').forEach((c) => {
+        c.classList.toggle('selected', c.dataset.srvId === srv.id);
+      });
+    } else if (modeVal === 'create') {
+      document.querySelectorAll('#server-list-grid .server-card').forEach((c) => c.classList.remove('selected'));
+      if (!playerConfig.customRoomCode) playerConfig.customRoomCode = generateRoomCode();
+      playerConfig.joinRoomCode = playerConfig.customRoomCode;
+      if (boxEl) boxEl.style.display = 'block';
+      if (inputEl) {
+        inputEl.readOnly = false;
+        inputEl.value = playerConfig.customRoomCode;
+      }
+      if (helperEl) {
+        helperEl.textContent = 'Comparte este código con otros jugadores para que se unan a tu sala creada.';
+      }
+    } else {
+      document.querySelectorAll('#server-list-grid .server-card').forEach((c) => c.classList.remove('selected'));
+      if (boxEl) boxEl.style.display = 'block';
+      if (inputEl) {
+        inputEl.readOnly = false;
+        if (inputEl.value === playerConfig.customRoomCode) inputEl.value = '';
+      }
+      if (helperEl) {
+        helperEl.textContent = 'Escribe el código de una sala creada por otro jugador.';
+      }
+    }
+  };
+
   document.querySelectorAll('#server-list-grid .server-card').forEach((card) => {
     card.addEventListener('click', () => {
       audioEngine.playUiClick();
-      document.querySelectorAll('#server-list-grid .server-card').forEach((c) => c.classList.remove('selected'));
-      card.classList.add('selected');
       const srv = AERO_SERVERS.find((s) => s.id === card.dataset.srvId);
       if (srv) {
         playerConfig.selectedServerId = srv.id;
         playerConfig.answers.q1 = srv.biome;
         playerConfig.answers.q2 = srv.mode;
+        playerConfig.answers.q3 = 'public';
         playerConfig.joinRoomCode = srv.roomCode;
         syncModeAndBiomeButtons(srv.biome, srv.mode);
-        const roomInput = document.getElementById('input-room-code');
-        if (roomInput) roomInput.value = srv.roomCode;
+        setRoomEntryMode('public');
       }
     });
   });
@@ -1924,10 +2134,7 @@ function showQuestionnaireScreen(existingNames = []) {
 
   bindOptionGroup('q1-options', 'q1');
   bindOptionGroup('q2-options', 'q2');
-  bindOptionGroup('q3-options', 'q3', (val) => {
-    const roomInput = document.getElementById('input-room-code');
-    if (roomInput) roomInput.style.display = val === 'yes' ? 'block' : 'none';
-  });
+  bindOptionGroup('q3-options', 'q3', (val) => setRoomEntryMode(val));
 
   document.getElementById('btn-back-welcome').addEventListener('click', () => {
     audioEngine.playUiClick();
@@ -1939,11 +2146,16 @@ function showQuestionnaireScreen(existingNames = []) {
     const nameVal = document.getElementById('input-username').value.trim();
     playerConfig.username = nameVal || 'Explorador_Aero';
     const roomVal = document.getElementById('input-room-code')?.value.trim().toUpperCase() || '';
-    if (playerConfig.answers.q3 === 'yes') {
+
+    if (playerConfig.answers.q3 === 'public') {
+      const srv = AERO_SERVERS.find((s) => s.id === playerConfig.selectedServerId) || AERO_SERVERS[0];
+      playerConfig.joinRoomCode = srv.roomCode;
+    } else if (playerConfig.answers.q3 === 'create') {
+      const finalCode = roomVal || playerConfig.customRoomCode || generateRoomCode();
+      playerConfig.customRoomCode = finalCode;
+      playerConfig.joinRoomCode = finalCode;
+    } else {
       playerConfig.joinRoomCode = roomVal;
-    } else if (!playerConfig.joinRoomCode) {
-      const srv = AERO_SERVERS.find((s) => s.id === playerConfig.selectedServerId);
-      playerConfig.joinRoomCode = srv?.roomCode || '';
     }
     showCharacterCreator();
   });
@@ -1953,7 +2165,22 @@ function showCharacterCreator() {
   stopPreviewLoop();
   uiLayer.style.display = 'flex';
 
-  const palette = ['#00b4d8', '#00f5d4', '#70e000', '#ffbe0b', '#ff006e', '#9d4edd', '#3a86ff', '#fb5607', '#ffffff', '#48cae4'];
+  const palette = [
+    '#00b4d8',
+    '#00f5d4',
+    '#70e000',
+    '#ffbe0b',
+    '#ff006e',
+    '#9d4edd',
+    '#3a86ff',
+    '#fb5607',
+    '#ffffff',
+    '#48cae4',
+    '#161a22',
+    '#6f3b1e',
+    '#ff5da2',
+    '#2ec4b6'
+  ];
   const outfits = [
     { id: 'none', label: 'Sin aro' },
     { id: 'ring', label: 'Aro Cristal' },
@@ -1962,6 +2189,8 @@ function showCharacterCreator() {
   ];
   const accessories = [
     { id: 'none', label: 'Sin accesorio' },
+    { id: 'bow', label: 'Moñito' },
+    { id: 'sunglasses', label: 'Lentes Oscuros' },
     { id: 'halo', label: 'Halo Solar' },
     { id: 'visor', label: 'Visor Cian' },
     { id: 'crown', label: 'Corona Dorada' }
@@ -2088,7 +2317,7 @@ function showCharacterCreator() {
       });
     } else {
       tabArea.innerHTML = `
-        <div style="font-size:13px; font-weight:700; color:#023e8a;">Elige un accesorio superior:</div>
+        <div style="font-size:13px; font-weight:700; color:#023e8a;">Elige un accesorio:</div>
         <div class="item-grid">
           ${accessories
             .map(
@@ -2150,6 +2379,12 @@ function getMetroStarterFn() {
   return null;
 }
 
+function getVillageStarterFn() {
+  if (typeof window.startVillageWorld === 'function') return window.startVillageWorld;
+  if (typeof startVillageWorld === 'function') return startVillageWorld;
+  return null;
+}
+
 function launchSelectedWorld() {
   stopPreviewLoop();
   if (activeWorldCleanup) {
@@ -2158,6 +2393,7 @@ function launchSelectedWorld() {
   }
 
   const mode = playerConfig.answers?.q2 || 'relax';
+  const biome = playerConfig.answers?.q1 || 'acuario';
 
   if (mode === 'metro') {
     const metroStarter = getMetroStarterFn();
@@ -2194,6 +2430,51 @@ function launchSelectedWorld() {
       buildCharacterMesh,
       updateCharacterBlink,
       createNameTagSprite,
+      savePlayerProfile,
+      onExitToMenu: () => showWelcomeScreen(),
+      onEditCharacter: () => showCharacterCreator()
+    }) || null;
+    return;
+  }
+
+  if (mode === 'relax' && biome === 'village') {
+    const villageStarter = getVillageStarterFn();
+    if (!villageStarter) {
+      uiLayer.style.display = 'flex';
+      uiLayer.innerHTML = `
+        <div class="aero-window" style="max-width:460px;">
+          <div class="aero-titlebar"><span>${EYES_ICON_HTML}Aviso de Mapa Village</span><span>main3.js</span></div>
+          <div class="aero-content" style="text-align:center;">
+            <h2>No se encontró startVillageWorld</h2>
+            <button id="btn-back-from-village-err" class="aero-btn" style="margin-top:12px;">Volver al Menú</button>
+          </div>
+        </div>
+      `;
+      document.getElementById('btn-back-from-village-err')?.addEventListener('click', showWelcomeScreen);
+      return;
+    }
+
+    uiLayer.style.display = 'none';
+    activeWorldCleanup = villageStarter({
+      playerConfig,
+      audioEngine,
+      SqueakyEchoVoiceController,
+      AeroMultiplayerManager,
+      AERO_SERVERS,
+      MAP_LIMITS,
+      uiLayer,
+      gameHud,
+      emoteBar,
+      chatBox,
+      playersPanel,
+      mobileControls,
+      EYES_ICON_HTML,
+      isTouchDevice,
+      buildCharacterMesh,
+      updateCharacterBlink,
+      applyEmoteAnimationToRig,
+      createNameTagSprite,
+      createVoiceIndicatorSprite,
       savePlayerProfile,
       onExitToMenu: () => showWelcomeScreen(),
       onEditCharacter: () => showCharacterCreator()
@@ -2272,6 +2553,30 @@ function startAeroMainWorld(mode) {
   let micMeterTimer = null;
   let playersPanelOpen = false;
   const remotePlayers = new Map();
+
+  function broadcastLocalState() {
+    mpManager?.broadcast('state', {
+      username: playerConfig.username,
+      baseColor: playerConfig.baseColor,
+      brightness: playerConfig.brightness,
+      darkness: playerConfig.darkness,
+      outfit: playerConfig.outfit,
+      accessory: playerConfig.accessory,
+      x: Number(player.position.x.toFixed(2)),
+      y: Number(player.position.y.toFixed(2)),
+      z: Number(player.position.z.toFixed(2)),
+      rotY: Number(player.rotation.y.toFixed(2))
+    });
+  }
+
+  function syncActiveRoomCache() {
+    if (mpManager?.roomCode) {
+      activeRoomLiveInfo = {
+        roomCode: mpManager.roomCode,
+        count: mpManager.getPlayerCount()
+      };
+    }
+  }
 
   function stopMicrophone() {
     micEnabled = false;
@@ -2534,10 +2839,18 @@ function startAeroMainWorld(mode) {
 
   const mpManager = new AeroMultiplayerManager({
     onStatus: (msg) => {
+      syncActiveRoomCache();
       appendChat('Sala', msg, true, false);
       updateHud();
     },
+    onPeerJoined: () => {
+      syncActiveRoomCache();
+      broadcastLocalState();
+      updateHud();
+      renderPlayersPanel();
+    },
     onRosterChange: () => {
+      syncActiveRoomCache();
       updateHud();
       renderPlayersPanel();
     },
@@ -2564,17 +2877,19 @@ function startAeroMainWorld(mode) {
           username: data.username || 'Amigo',
           mesh,
           voiceSprite: vSprite,
-          targetPos: new THREE.Vector3(data.x, data.y, data.z),
+          targetPos: new THREE.Vector3(data.x ?? 0, data.y ?? 1, data.z ?? 0),
           targetRotY: 0,
           activeEmote: null,
           emoteElapsed: 0,
           speakingTimer: 0
         };
         remotePlayers.set(senderId, rp);
+        syncActiveRoomCache();
+        updateHud();
         renderPlayersPanel();
       }
       if (data.username) rp.username = data.username;
-      rp.targetPos.set(data.x, data.y, data.z);
+      rp.targetPos.set(data.x ?? rp.targetPos.x, data.y ?? rp.targetPos.y, data.z ?? rp.targetPos.z);
       rp.targetRotY = data.rotY || 0;
     },
     onRemoteChat: (_, data) => {
@@ -2606,31 +2921,33 @@ function startAeroMainWorld(mode) {
       if (rp) {
         scene.remove(rp.mesh);
         remotePlayers.delete(senderId);
+        syncActiveRoomCache();
+        updateHud();
         renderPlayersPanel();
       }
     }
   });
 
-  if (playerConfig.joinRoomCode) {
-    mpManager.joinRoom(playerConfig.joinRoomCode, playerConfig.selectedServerId);
-    playerConfig.joinRoomCode = '';
+  const entryKind = playerConfig.answers?.q3 || 'public';
+  const srv = AERO_SERVERS.find((s) => s.id === playerConfig.selectedServerId) || AERO_SERVERS[0];
+
+  if (entryKind === 'public') {
+    playerConfig.selectedServerId = srv.id;
+    playerConfig.joinRoomCode = srv.roomCode;
+    mpManager.connectToPublicServer(srv.roomCode, srv.id);
+  } else if (entryKind === 'create') {
+    const createdCode = playerConfig.joinRoomCode || playerConfig.customRoomCode || generateRoomCode();
+    playerConfig.customRoomCode = createdCode;
+    playerConfig.joinRoomCode = createdCode;
+    mpManager.createRoom(createdCode, playerConfig.selectedServerId);
   } else {
-    mpManager.createRoom('', playerConfig.selectedServerId);
+    mpManager.joinRoom(playerConfig.joinRoomCode, playerConfig.selectedServerId);
   }
+  syncActiveRoomCache();
 
   const netInterval = setInterval(() => {
-    mpManager.broadcast('state', {
-      username: playerConfig.username,
-      baseColor: playerConfig.baseColor,
-      brightness: playerConfig.brightness,
-      darkness: playerConfig.darkness,
-      outfit: playerConfig.outfit,
-      accessory: playerConfig.accessory,
-      x: Number(player.position.x.toFixed(2)),
-      y: Number(player.position.y.toFixed(2)),
-      z: Number(player.position.z.toFixed(2)),
-      rotY: Number(player.rotation.y.toFixed(2))
-    });
+    syncActiveRoomCache();
+    broadcastLocalState();
   }, 60);
 
   function updateHud() {
@@ -2638,8 +2955,8 @@ function startAeroMainWorld(mode) {
     if (mode === 'coleccion') modeStat = `<strong>Orbes:</strong> ${orbsCollected}/${worldData.orbs.length}`;
     else if (mode === 'velocidad') modeStat = `<strong>Banderas:</strong> ${flagsCaptured}/${worldData.flags.length}`;
 
-    const srv = AERO_SERVERS.find((s) => s.id === playerConfig.selectedServerId);
-    const popTxt = `${mpManager.getPlayerCount()}/${srv?.maxPlayers || 16}`;
+    const currentSrv = AERO_SERVERS.find((s) => s.id === playerConfig.selectedServerId);
+    const popTxt = `${mpManager.getPlayerCount()}/${currentSrv?.maxPlayers || 16}`;
 
     gameHud.style.display = 'flex';
     gameHud.innerHTML = `

@@ -1,270 +1,351 @@
 import Peer from 'peerjs';
-
-const ROOM_PREFIX = 'frutiger-aero-3d-room-';
-
-function generateRoomCode() {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let code = '';
-  for (let i = 0; i < 4; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return code;
-}
-
 export class AeroMultiplayerManager {
-  constructor(callbacks = {}) {
-    this.callbacks = callbacks;
+  constructor(handlers = {}) {
+    this.handlers = handlers;
     this.peer = null;
-    this.isHost = false;
+    this.peerId = null;
     this.roomCode = '';
     this.serverId = '';
-    this.connections = new Map();
-    this.mediaCalls = new Map();
-    this.audioElements = new Map();
+    this.isHost = false;
+    this.connections = new Map(); // peerId -> DataConnection
+    this.calls = new Map(); // peerId -> MediaConnection
+    this.remoteAudios = new Map(); // peerId -> HTMLAudioElement
     this.mutedPeers = new Set();
     this.soloPeerId = null;
-    this.localStream = null;
-    this.lastLocalPayload = null;
+    this.localVoiceStream = null;
+    this.destroyed = false;
+  }
+
+  normalizeCode(code = '') {
+    return String(code || '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 8);
+  }
+
+  buildPeerIdForRoom(roomCode, suffix = '') {
+    const clean = this.normalizeCode(roomCode) || 'AERO1';
+    return suffix ? `aero-${clean.toLowerCase()}-${suffix}` : `aero-${clean.toLowerCase()}-host`;
+  }
+
+  emitStatus(msg) {
+    if (typeof this.handlers.onStatus === 'function') {
+      this.handlers.onStatus(msg);
+    }
+  }
+
+  emitRoster() {
+    if (typeof this.handlers.onRosterChange === 'function') {
+      this.handlers.onRosterChange(this.getPlayerCount());
+    }
   }
 
   getPlayerCount() {
-    if (!this.peer) return 0;
-    return this.connections.size + 1;
-  }
-
-  getPeerIds() {
-    return Array.from(this.connections.keys());
-  }
-
-  createRoom(customCode = '', serverId = '') {
-    this.destroy();
-    this.isHost = true;
-    this.serverId = serverId || '';
-    const cleaned = String(customCode || '')
-      .trim()
-      .toUpperCase()
-      .replace(/[^A-Z0-9]/g, '');
-    this.roomCode = cleaned || generateRoomCode();
-    const hostPeerId = ROOM_PREFIX + this.roomCode;
-
-    this.callbacks.onStatus?.(`Creando sala ${this.roomCode}...`);
-    this.peer = new Peer(hostPeerId);
-
-    this.peer.on('open', () => {
-      const count = this.getPlayerCount();
-      this.callbacks.onStatus?.(`Sala activa: ${this.roomCode} (${count} jugadores)`);
-      this.callbacks.onRoomReady?.(this.roomCode, count, this.serverId);
-    });
-
-    this.peer.on('connection', (conn) => {
-      this.setupDataConnection(conn);
-    });
-
-    this.peer.on('call', (call) => {
-      call.answer(this.localStream || undefined);
-      this.setupMediaCall(call);
-    });
-
-    this.peer.on('error', (err) => {
-      if (err.type === 'unavailable-id' && !cleaned) {
-        this.createRoom('', this.serverId);
-      } else {
-        this.callbacks.onStatus?.(`Error de red: ${err.type}`);
-      }
-    });
-
-    return this.roomCode;
-  }
-
-  joinRoom(rawCode, serverId = '') {
-    const cleanCode = String(rawCode || '')
-      .trim()
-      .toUpperCase()
-      .replace(/[^A-Z0-9]/g, '');
-    if (!cleanCode) return;
-
-    this.destroy();
-    this.isHost = false;
-    this.serverId = serverId || '';
-    this.roomCode = cleanCode;
-    const hostPeerId = ROOM_PREFIX + cleanCode;
-
-    this.callbacks.onStatus?.(`Conectando a sala ${cleanCode}...`);
-    this.peer = new Peer();
-
-    this.peer.on('open', () => {
-      const conn = this.peer.connect(hostPeerId, { reliable: true });
-      this.setupDataConnection(conn);
-
-      if (this.localStream) {
-        const call = this.peer.call(hostPeerId, this.localStream);
-        this.setupMediaCall(call);
-      }
-    });
-
-    this.peer.on('call', (call) => {
-      call.answer(this.localStream || undefined);
-      this.setupMediaCall(call);
-    });
-
-    this.peer.on('error', (err) => {
-      this.callbacks.onStatus?.(`No se encontró la sala ${cleanCode} (${err.type})`);
-    });
-  }
-
-  applyAudioFiltersToPeers() {
-    this.audioElements.forEach((el, peerId) => {
-      const isMuted = this.mutedPeers.has(peerId);
-      const isNotSolo = this.soloPeerId !== null && this.soloPeerId !== peerId;
-      el.muted = isMuted || isNotSolo;
-    });
-  }
-
-  setPeerMuted(peerId, muted) {
-    if (muted) this.mutedPeers.add(peerId);
-    else this.mutedPeers.delete(peerId);
-    this.applyAudioFiltersToPeers();
-    this.callbacks.onRosterChange?.(this.getPlayerCount(), this.getPeerIds());
-  }
-
-  togglePeerMute(peerId) {
-    this.setPeerMuted(peerId, !this.mutedPeers.has(peerId));
+    return 1 + this.connections.size;
   }
 
   isPeerMuted(peerId) {
-    return this.mutedPeers.has(peerId);
+    if (this.mutedPeers.has(peerId)) return true;
+    if (this.soloPeerId && this.soloPeerId !== peerId) return true;
+    return false;
   }
 
-  setSoloPeer(peerIdOrNull) {
-    this.soloPeerId = this.soloPeerId === peerIdOrNull ? null : peerIdOrNull;
-    this.applyAudioFiltersToPeers();
-    this.callbacks.onRosterChange?.(this.getPlayerCount(), this.getPeerIds());
+  togglePeerMute(peerId) {
+    if (this.mutedPeers.has(peerId)) {
+      this.mutedPeers.delete(peerId);
+    } else {
+      this.mutedPeers.add(peerId);
+    }
+    this.applyAudioFilters();
   }
 
-  setupDataConnection(conn) {
-    conn.on('open', () => {
-      this.connections.set(conn.peer, conn);
-      const count = this.getPlayerCount();
-      this.callbacks.onStatus?.(`Conectado (${count} jugadores en sala ${this.roomCode})`);
-      this.callbacks.onRosterChange?.(count, this.getPeerIds());
+  setSoloPeer(peerId) {
+    this.soloPeerId = this.soloPeerId === peerId ? null : peerId;
+    this.applyAudioFilters();
+  }
 
-      if (this.isHost) {
-        this.callbacks.onPeerConnected?.(conn);
-      }
+  applyAudioFilters() {
+    this.remoteAudios.forEach((audioEl, peerId) => {
+      audioEl.muted = this.isPeerMuted(peerId);
+    });
+  }
 
-      if (this.lastLocalPayload) {
-        conn.send({ type: 'state', senderId: this.peer.id, data: this.lastLocalPayload });
+  setLocalVoiceStream(stream) {
+    this.localVoiceStream = stream || null;
+    if (!this.peer || this.destroyed) return;
+
+    if (!this.localVoiceStream) {
+      this.calls.forEach((call) => {
+        try { call.close(); } catch {}
+      });
+      this.calls.clear();
+      return;
+    }
+
+    this.connections.forEach((_, remoteId) => {
+      this.callPeer(remoteId);
+    });
+  }
+
+  callPeer(remoteId) {
+    if (!this.peer || !this.localVoiceStream || remoteId === this.peerId) return;
+    if (this.calls.has(remoteId)) return;
+    try {
+      const call = this.peer.call(remoteId, this.localVoiceStream);
+      if (call) {
+        this.setupCall(call);
       }
-      if (this.localStream && this.peer) {
-        const call = this.peer.call(conn.peer, this.localStream);
-        this.setupMediaCall(call);
+    } catch {}
+  }
+
+  setupCall(call) {
+    const remoteId = call.peer;
+    this.calls.set(remoteId, call);
+
+    call.on('stream', (remoteStream) => {
+      let audioEl = this.remoteAudios.get(remoteId);
+      if (!audioEl) {
+        audioEl = document.createElement('audio');
+        audioEl.autoplay = true;
+        audioEl.playsInline = true;
+        document.body.appendChild(audioEl);
+        this.remoteAudios.set(remoteId, audioEl);
+      }
+      audioEl.srcObject = remoteStream;
+      audioEl.muted = this.isPeerMuted(remoteId);
+      audioEl.play().catch(() => {});
+    });
+
+    call.on('close', () => {
+      this.calls.delete(remoteId);
+      const audioEl = this.remoteAudios.get(remoteId);
+      if (audioEl) {
+        audioEl.srcObject = null;
+        audioEl.remove();
+        this.remoteAudios.delete(remoteId);
+      }
+    });
+  }
+
+  createPeerInstance(desiredId = '') {
+  const PeerCtor = Peer || window.Peer;
+    if (!PeerCtor) {
+      this.emitStatus('PeerJS no cargado: modo local activo.');
+      return null;
+    }
+
+    const peerOptions = {
+      debug: 0,
+      config: {
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' },
+          { urls: 'stun:global.stun.twilio.com:3478' }
+        ]
+      }
+    };
+
+    try {
+      return desiredId ? new PeerCtor(desiredId, peerOptions) : new PeerCtor(peerOptions);
+    } catch {
+      return null;
+    }
+  }
+
+  connectToPublicServer(roomCode, serverId = '') {
+    this.destroy({ keepCallbacks: true });
+    this.destroyed = false;
+    this.roomCode = this.normalizeCode(roomCode) || 'AERO1';
+    this.serverId = serverId;
+
+    const hostId = this.buildPeerIdForRoom(this.roomCode, '');
+    const guestId = this.buildPeerIdForRoom(
+      this.roomCode,
+      `u${Math.random().toString(36).slice(2, 7)}`
+    );
+
+    const hostPeer = this.createPeerInstance(hostId);
+    if (!hostPeer) return;
+
+    this.peer = hostPeer;
+
+    hostPeer.on('open', (id) => {
+      if (this.destroyed) return;
+      this.peerId = id;
+      this.isHost = true;
+      this.emitStatus(`Servidor <strong>${this.roomCode}</strong> listo (Host).`);
+      this.emitRoster();
+      if (typeof this.handlers.onHostChange === 'function') {
+        this.handlers.onHostChange(true);
       }
     });
 
-    conn.on('data', (packet) => {
-      if (!packet || !packet.type) return;
-      const originId = packet.senderId || conn.peer;
+    hostPeer.on('connection', (conn) => {
+      this.registerConnection(conn);
+    });
 
-      if (this.isHost) {
-        this.connections.forEach((otherConn, peerId) => {
-          if (peerId !== conn.peer && otherConn.open) {
-            otherConn.send(packet);
-          }
-        });
+    hostPeer.on('call', (call) => {
+      if (this.localVoiceStream) {
+        call.answer(this.localVoiceStream);
+      } else {
+        call.answer();
+      }
+      this.setupCall(call);
+    });
+
+    hostPeer.on('error', (err) => {
+      if (this.destroyed) return;
+      if (err?.type === 'unavailable-id') {
+        try { hostPeer.destroy(); } catch {}
+        this.joinAsGuest(hostId, guestId);
+      } else {
+        this.emitStatus(`Aviso de red (${err?.type || 'conexión'}). Reintentando...`);
+      }
+    });
+  }
+
+  joinAsGuest(hostId, guestId) {
+    if (this.destroyed) return;
+    this.isHost = false;
+    if (typeof this.handlers.onHostChange === 'function') {
+      this.handlers.onHostChange(false);
+    }
+
+    const clientPeer = this.createPeerInstance(guestId);
+    if (!clientPeer) return;
+    this.peer = clientPeer;
+
+    clientPeer.on('open', (id) => {
+      if (this.destroyed) return;
+      this.peerId = id;
+      this.emitStatus(`Conectando al servidor <strong>${this.roomCode}</strong>...`);
+      const conn = clientPeer.connect(hostId, {
+        reliable: true,
+        serialization: 'json'
+      });
+      this.registerConnection(conn);
+      if (this.localVoiceStream) {
+        this.callPeer(hostId);
+      }
+    });
+
+    clientPeer.on('call', (call) => {
+      if (this.localVoiceStream) {
+        call.answer(this.localVoiceStream);
+      } else {
+        call.answer();
+      }
+      this.setupCall(call);
+    });
+
+    clientPeer.on('error', (err) => {
+      if (this.destroyed) return;
+      this.emitStatus(`Error al conectar al servidor (${err?.type || 'red'}).`);
+    });
+  }
+
+  registerConnection(conn) {
+    const remoteId = conn.peer;
+
+    conn.on('open', () => {
+      if (this.destroyed) return;
+      this.connections.set(remoteId, conn);
+      this.emitRoster();
+      this.emitStatus(`Jugador conectado a <strong>${this.roomCode}</strong>.`);
+
+      if (this.localVoiceStream) {
+        this.callPeer(remoteId);
       }
 
-      switch (packet.type) {
+      if (typeof this.handlers.onPeerJoined === 'function') {
+        this.handlers.onPeerJoined(remoteId);
+      }
+    });
+
+    conn.on('data', (payload) => {
+      if (this.destroyed || !payload || !payload.type) return;
+      const sender = payload.senderId || remoteId;
+
+      switch (payload.type) {
         case 'state':
-          this.callbacks.onRemoteState?.(originId, packet.data);
+          this.handlers.onRemoteState?.(sender, payload.data || {});
           break;
         case 'chat':
-          this.callbacks.onRemoteChat?.(originId, packet.data);
-          break;
-        case 'fire':
-          this.callbacks.onRemoteFire?.(originId, packet.data);
-          break;
-        case 'explosion':
-          this.callbacks.onRemoteExplosion?.(originId, packet.data);
+          this.handlers.onRemoteChat?.(sender, payload.data || {});
           break;
         case 'emote':
-          this.callbacks.onRemoteEmote?.(originId, packet.data);
+          this.handlers.onRemoteEmote?.(sender, payload.data || {});
           break;
         case 'voice':
-          this.callbacks.onRemoteVoice?.(originId, packet.data);
+          this.handlers.onRemoteVoice?.(sender, payload.data || {});
           break;
-        case 'hostSync':
-          this.callbacks.onHostSync?.(packet.data);
+        case 'monster_state':
+          this.handlers.onMonsterState?.(sender, payload.data || {});
+          break;
+        case 'fire':
+          this.handlers.onRemoteFire?.(sender, payload.data || {});
           break;
         default:
           break;
       }
     });
 
-    conn.on('close', () => {
-      this.connections.delete(conn.peer);
-      if (this.soloPeerId === conn.peer) this.soloPeerId = null;
-      this.callbacks.onRemoteLeave?.(conn.peer);
-      const count = this.getPlayerCount();
-      this.callbacks.onStatus?.(`Sala ${this.roomCode} (${count} jugadores)`);
-      this.callbacks.onRosterChange?.(count, this.getPeerIds());
-    });
-  }
-
-  setupMediaCall(call) {
-    this.mediaCalls.set(call.peer, call);
-    call.on('stream', (remoteStream) => {
-      let audioEl = this.audioElements.get(call.peer);
-      if (!audioEl) {
-        audioEl = document.createElement('audio');
-        audioEl.autoplay = true;
-        audioEl.playsInline = true;
-        audioEl.dataset.peerAudio = call.peer;
-        document.body.appendChild(audioEl);
-        this.audioElements.set(call.peer, audioEl);
+    const handleDisconnect = () => {
+      if (this.connections.has(remoteId)) {
+        this.connections.delete(remoteId);
+        this.emitRoster();
+        this.handlers.onRemoteLeave?.(remoteId);
       }
-      audioEl.srcObject = remoteStream;
-      this.applyAudioFiltersToPeers();
-    });
+    };
 
-    call.on('close', () => {
-      const el = this.audioElements.get(call.peer);
-      if (el) el.remove();
-      this.audioElements.delete(call.peer);
-      this.mediaCalls.delete(call.peer);
-    });
-  }
-
-  setLocalVoiceStream(stream) {
-    this.localStream = stream;
-    if (!this.peer || !stream) return;
-    this.connections.forEach((_, peerId) => {
-      const call = this.peer.call(peerId, stream);
-      this.setupMediaCall(call);
-    });
+    conn.on('close', handleDisconnect);
+    conn.on('error', handleDisconnect);
   }
 
   broadcast(type, data) {
-    if (!this.peer) return;
-    if (type === 'state') this.lastLocalPayload = data;
-    const packet = { type, senderId: this.peer.id, data };
+    if (this.destroyed || this.connections.size === 0) return;
+    const packet = {
+      type,
+      senderId: this.peerId,
+      data
+    };
     this.connections.forEach((conn) => {
-      if (conn.open) conn.send(packet);
+      if (conn.open) {
+        try {
+          conn.send(packet);
+        } catch {}
+      }
     });
   }
 
-  destroy() {
-    this.connections.forEach((conn) => conn.close());
+  destroy({ keepCallbacks = false } = {}) {
+    this.destroyed = true;
+    this.connections.forEach((conn) => {
+      try { conn.close(); } catch {}
+    });
     this.connections.clear();
-    this.mediaCalls.forEach((call) => call.close());
-    this.mediaCalls.clear();
-    this.audioElements.forEach((el) => el.remove());
-    this.audioElements.clear();
-    document.querySelectorAll('audio[data-peer-audio]').forEach((el) => el.remove());
-    this.mutedPeers.clear();
-    this.soloPeerId = null;
+
+    this.calls.forEach((call) => {
+      try { call.close(); } catch {}
+    });
+    this.calls.clear();
+
+    this.remoteAudios.forEach((audioEl) => {
+      try {
+        audioEl.srcObject = null;
+        audioEl.remove();
+      } catch {}
+    });
+    this.remoteAudios.clear();
+
     if (this.peer) {
-      this.peer.destroy();
+      try { this.peer.destroy(); } catch {}
       this.peer = null;
+    }
+    this.peerId = null;
+    this.isHost = false;
+    if (!keepCallbacks) {
+      this.handlers = {};
     }
   }
 }
